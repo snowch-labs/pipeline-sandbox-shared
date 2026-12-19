@@ -1,7 +1,85 @@
 # Differences from the code under test
 
-Code under test: `snowch-labs/course-and-lab-shared` at `406c5c0`
-(`.github/workflows/release.yml`, `.github/workflows/release-checks.yml`,
-`platform/release/`). This file lists every deviation and why.
+Code under test: `snowch-labs/course-and-lab-shared` at `406c5c0`:
+`.github/workflows/release.yml`, `.github/workflows/release-checks.yml` and
+`platform/release/`, with the modules `pipeline.py` imports. The course side is
+in `snowch-labs/pipeline-sandbox-course`, which has its own SANDBOX.md.
 
-(Filled in as the test runs.)
+## Substitutions in every copied file
+
+| Original | Sandbox |
+|---|---|
+| `snowch-labs/course-and-lab-shared` | `snowch-labs/pipeline-sandbox-shared` |
+| `snowch-labs/c-foundry` | `snowch-labs/pipeline-sandbox-course` |
+| repository ID `1497718558` | `1503704731` |
+| Pages path `/course-and-lab-shared/`, mirror prefix `course-and-lab-shared/` | `/pipeline-sandbox-shared/`, `pipeline-sandbox-shared/` |
+| Pages path `/c-foundry/` | `/pipeline-sandbox-course/` |
+
+The certificate identity follows from the repository name:
+`https://github.com/snowch-labs/pipeline-sandbox-shared/.github/workflows/release.yml@refs/heads/main`.
+
+## Files copied with only those substitutions
+
+- `.github/workflows/release.yml`
+- `platform/release/pipeline.py`, `README.md`, `manifest.example.json`, `notes/example.md`
+- `platform/source-release/publish.py`, `recovery.py`
+- `platform/distribution/ci/gate.py`, `platform/distribution/source_check.py`
+- `LICENSE` (copied unchanged)
+
+## Deviations
+
+1. `platform/release/build.sh` is a synthetic stand-in. The real script runs
+   the 75-minute RC.6 capture (npm, Debian sources, Docker, GCC, Chromium,
+   `build.py live`, `assemble.sh`). The sandbox script keeps the real
+   revision checks, the fixed-inventory computation, the Node profile check,
+   the `EXPECT_SOURCE` check and the final copy of `SHA256SUMS` line for line.
+   It replaces the capture and `assemble.sh` with the course sandbox's
+   `experiments/synthetic/build_pair.py`, which writes a pair of a few
+   kilobytes with the layout the contract requires. Every replaced line is
+   marked `SANDBOX` in the file. Reason: no GPL or third-party binaries, and
+   minutes instead of 75 minutes per build.
+2. `.github/workflows/release-checks.yml` keeps only the name
+   ("Verify v64 release inputs", which release.yml's `workflow_run` trigger
+   names), the triggers, a `rc6-local-tests` job that runs the release unit
+   tests and `bash -n build.sh`, and a `preflight` job. All other jobs
+   (production, fast, the RC.4 and RC.6 gates, Pages staging, reproduce,
+   rc6-capture) are dropped. The `workflow_dispatch` capture inputs are
+   dropped with rc6-capture. Reason: they test or build the real runtime.
+3. Shared Pages is served by a separate `.github/workflows/pages.yml` from
+   `pages/`, not by the `pages` job of release-checks.yml with
+   `vars.PAGES_ENABLED`. Reason: a Pages failure would turn the checks run red
+   and so stop release.yml. `pages/linux/complete-corresponding-source.tar.gz`
+   is a synthetic 131-byte gzip that the synthetic build ships as the shared
+   source row. Contract rule 14 checks it at
+   `https://snowch-labs.github.io/pipeline-sandbox-shared/linux/complete-corresponding-source.tar.gz`.
+4. `platform/source-release/NOTICE.md` is a short placeholder. `publish.py`
+   reads it at import. The release pipeline never uses it. The original text
+   describes an unrelated source correction.
+5. `platform/release/test_pipeline.py` has a broad rename (`c-foundry` and
+   `course-and-lab-shared` everywhere) and one test-only edit: in
+   `test_refuses_what_the_course_refuses` the "other prefix" case replaces
+   `b'  pipeline-'` instead of `b'  course-'`, because the sandbox mirror
+   prefix does not start with `course-`. All 121 tests pass.
+6. `.github/workflows/sandbox-probe.yml` is new and sandbox only. It logs what
+   a `workflow_run`-triggered run reports (context, environment and OIDC
+   claims) and the real stderr of `gh attestation verify` for failing cases.
+   Its `attest` job attests a probe file under its own identity
+   (`sandbox-probe.yml`), never under release.yml's. Like any branch
+   workflow, it shows that other workflows in the repository can create
+   attestations, which only the certificate identity tells apart.
+7. Main is pushed to directly. The real repository requires a pull request.
+   The owner adds a minimal ruleset (restrict deletions, block force pushes)
+   only so that `GITHUB_REF_PROTECTED` is true.
+8. `manifest.json` names `snowch-labs/pipeline-sandbox-course` and asset
+   names `pipeline-sandbox-course-source.tar` and
+   `pipeline-sandbox-course-offline.tar`, and uses `notes/example.md` with
+   the substitutions above.
+
+## Not exercised
+
+- The real build (`build.sh` with Docker, GCC, Chromium, Debian inputs) and
+  the fixed inventory and profile pins against real RC.6 values.
+- The licensing review, the humanisation review and the other AGENTS.md
+  process steps. The sandbox holds no third-party content.
+- Pull-request merges and the real "Protect main" ruleset (required
+  `preflight`, PR with zero approvals, linear history).
