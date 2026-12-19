@@ -83,3 +83,7 @@ The certificate identity follows from the repository name:
   process steps. The sandbox holds no third-party content.
 - Pull-request merges and the real "Protect main" ruleset (required
   `preflight`, PR with zero approvals, linear history).
+
+## Run log
+
+See the final report of the sandbox test for run URLs.
