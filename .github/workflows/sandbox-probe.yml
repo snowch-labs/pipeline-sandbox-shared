@@ -1,0 +1,102 @@
+name: SANDBOX probe
+# SANDBOX ONLY. Not part of the code under test. Records what GitHub reports to
+# a workflow_run-triggered run (the trigger release.yml uses), and the real
+# stderr of gh attestation verify for files that should fail. The attest job
+# attests a probe file under THIS workflow's identity, never release.yml's.
+on:
+  workflow_run:
+    workflows: [Verify v64 release inputs]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Context and OIDC claims
+        env:
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CTX_SHA: ${{ github.sha }}
+          CTX_REF: ${{ github.ref }}
+          CTX_REF_PROTECTED: ${{ github.ref_protected }}
+          CTX_WORKFLOW_REF: ${{ github.workflow_ref }}
+          CTX_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          CTX_REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          set -eu
+          env | grep -E '^(GITHUB_(SHA|REF|REF_NAME|REF_PROTECTED|REF_TYPE|EVENT_NAME|WORKFLOW_REF|WORKFLOW_SHA|REPOSITORY|REPOSITORY_ID|RUN_ID|RUN_ATTEMPT|ACTOR|TRIGGERING_ACTOR)|RUN_|CTX_)=' | sort
+          echo "main now: $(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main)"
+          token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sandbox-probe" | jq -r .value)
+          payload=$(cut -d. -f2 <<<"$token" | tr '_-' '/+')
+          while (( ${#payload} % 4 )); do payload+='='; done
+          base64 -d <<<"$payload" | jq -S 'del(.jti, .nbf, .exp, .iat)'
+          gh --version
+  attest:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - run: |
+          printf 'sandbox probe file %s\n' "$GITHUB_RUN_ID" > "$RUNNER_TEMP/probe-attested.txt"
+          printf 'sandbox probe file without attestation %s\n' "$GITHUB_RUN_ID" > "$RUNNER_TEMP/probe-plain.txt"
+          sha256sum "$RUNNER_TEMP"/probe-*.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/probe-attested.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe
+          path: ${{ runner.temp }}/probe-*.txt
+          retention-days: 1
+  verify:
+    needs: attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe
+          path: ${{ runner.temp }}/probe
+      - name: Real gh attestation verify outcomes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          gh --version
+          base="https://github.com/$GITHUB_REPOSITORY/.github/workflows"
+          check() {
+            label=$1; shift
+            echo "::group::$label"
+            gh attestation verify "$@" --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err"
+            echo "exit=$?"
+            echo "--- stdout"; cat "$RUNNER_TEMP/out"
+            echo "--- stderr"; cat "$RUNNER_TEMP/err"
+            echo "--- last stderr line: $(grep -v '^\s*$' "$RUNNER_TEMP/err" | tail -1)"
+            echo "::endgroup::"
+          }
+          f=$RUNNER_TEMP/probe/probe-attested.txt
+          plain=$RUNNER_TEMP/probe/probe-plain.txt
+          check "A correct identity, ref and digest (expect pass)" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
+          check "(i) No attestation" "$plain" --cert-identity "$base/release.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
+          check "(ii) Wrong cert identity (release.yml)" "$f" --cert-identity "$base/release.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
+          check "(iii) Wrong source digest" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/main --source-digest 0000000000000000000000000000000000000000
+          check "(iv) Wrong source ref" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/other --source-digest "$GITHUB_SHA"
+          check "(v) signer-workflow prefix" "$f" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/sandbox-probe.yml"
+          check "(vi) Wrong repo owner" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --owner snowch-labs
