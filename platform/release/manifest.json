@@ -1,1 +1,14 @@
-null
+{
+  "tag": "v0.1.0-rc.7",
+  "title": "Sandbox v0.1.0-rc.7 · pipeline test course",
+  "notes": "notes/example.md",
+  "course": {
+    "repository": "snowch-labs/pipeline-sandbox-course",
+    "revision": "c3214d7639f27f1c96b831f559d6dbd69a3269e3"
+  },
+  "assets": {
+    "source": "pipeline-sandbox-course-source.tar",
+    "offline": "pipeline-sandbox-course-offline.tar"
+  },
+  "expect": {}
+}
