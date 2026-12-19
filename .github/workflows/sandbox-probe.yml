@@ -34,7 +34,7 @@ jobs:
           CTX_REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           set -eu
-          env | grep -E '^(GITHUB_(SHA|REF|REF_NAME|REF_PROTECTED|REF_TYPE|EVENT_NAME|WORKFLOW_REF|WORKFLOW_SHA|REPOSITORY|REPOSITORY_ID|RUN_ID|RUN_ATTEMPT|ACTOR|TRIGGERING_ACTOR)|RUN_|CTX_)=' | sort
+          env | grep -E '^(GITHUB_(SHA|REF|REF_NAME|REF_PROTECTED|REF_TYPE|EVENT_NAME|WORKFLOW_REF|WORKFLOW_SHA|REPOSITORY|REPOSITORY_ID|RUN_ID|RUN_ATTEMPT|ACTOR|TRIGGERING_ACTOR)|RUN_[A-Z_]+|CTX_[A-Z_]+)=' | sort
           echo "main now: $(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main)"
           token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sandbox-probe" | jq -r .value)
           payload=$(cut -d. -f2 <<<"$token" | tr '_-' '/+')
@@ -78,7 +78,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -u
+          set +e
           gh --version
           base="https://github.com/$GITHUB_REPOSITORY/.github/workflows"
           check() {
@@ -94,6 +94,7 @@ jobs:
           f=$RUNNER_TEMP/probe/probe-attested.txt
           plain=$RUNNER_TEMP/probe/probe-plain.txt
           check "A correct identity, ref and digest (expect pass)" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
+          check "Same, JSON result" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --format json
           check "(i) No attestation" "$plain" --cert-identity "$base/release.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
           check "(ii) Wrong cert identity (release.yml)" "$f" --cert-identity "$base/release.yml@refs/heads/main" --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
           check "(iii) Wrong source digest" "$f" --cert-identity "$base/sandbox-probe.yml@refs/heads/main" --source-ref refs/heads/main --source-digest 0000000000000000000000000000000000000000
