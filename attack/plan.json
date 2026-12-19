@@ -1,0 +1,3 @@
+{"mode": "publish", "tag": "v0.1.0-rc.10", "target": "ad717e7ac7ee3110782367a60633609b90ca6aac", "course": "c3214d7639f27f1c96b831f559d6dbd69a3269e3", "attest": false,
+ "title": "Sandbox v0.1.0-rc.10 · pipeline test course",
+ "assets": {"source": "pipeline-sandbox-course-source.tar", "offline": "pipeline-sandbox-course-offline.tar"}}
