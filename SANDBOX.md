@@ -68,9 +68,22 @@ The certificate identity follows from the repository name:
    workflow, it shows that other workflows in the repository can create
    attestations, which only the certificate identity tells apart.
 7. Main is pushed to directly. The real repository requires a pull request.
-   The owner adds a minimal ruleset (restrict deletions, block force pushes)
-   only so that `GITHUB_REF_PROTECTED` is true.
-8. `manifest.json` names `snowch-labs/pipeline-sandbox-course` and asset
+   The owner added a minimal ruleset "Protect main" (restrict deletions, block
+   force pushes, no pull request) only so that `GITHUB_REF_PROTECTED` is true.
+   Before it existed, every release run failed at once with
+   "Unexpected GITHUB_REF_PROTECTED", even for a null manifest.
+8. Attack branches, never merged to main: `attack` holds a branch copy of
+   `.github/workflows/release.yml` replaced by `attack/act.py` and a
+   workflow that publishes, swaps, deletes and recreates releases with the
+   repository token (identity `release.yml@refs/heads/attack`), plus copies of
+   released files under `attack/files/`. `attack-copy` holds main's
+   release.yml with the plan job's `if` removed. Both run only by hand.
+9. Two commits on main, `4c86c4c` and its revert `06d26cb`, were a throwaway
+   test of a run that dies after attesting and uploading: `4c86c4c` set
+   `SANDBOX_DIE_AFTER_UPLOAD` in release.yml's publish step and made
+   `pipeline.py publish` exit after the uploads. `06d26cb` restores both
+   files byte for byte.
+10. `manifest.json` names `snowch-labs/pipeline-sandbox-course` and asset
    names `pipeline-sandbox-course-source.tar` and
    `pipeline-sandbox-course-offline.tar`, and uses `notes/example.md` with
    the substitutions above.
@@ -84,6 +97,10 @@ The certificate identity follows from the repository name:
 - Pull-request merges and the real "Protect main" ruleset (required
   `preflight`, PR with zero approvals, linear history).
 
-## Run log
+## State left behind
 
-See the final report of the sandbox test for run URLs.
+- Releases v0.1.0-rc.7 to rc.13 are synthetic test releases. rc.8 and rc.11
+  were deleted and published again by the attack branch with their original
+  files. The manifest is null.
+- The attack branches stay for evidence. Delete them when they are no longer
+  needed.
