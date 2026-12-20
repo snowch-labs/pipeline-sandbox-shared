@@ -1,0 +1,8 @@
+{
+  "name": "offline-spike",
+  "private": true,
+  "description": "SANDBOX SPIKE ONLY: browser driver for the offline facts tests",
+  "dependencies": {
+    "playwright": "1.66.1"
+  }
+}

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>SPIKE runtime frame (sandbox)</title>
+<script type="module" src="frame.mjs"></script>
+<p>Sandbox spike: the runtime's own frame. It saves and starts this runtime version for the page that embeds it.
+Notices and source: <a href="index.html" target="_blank">index.html</a>.</p>
+<pre id="log"></pre>
+</html>
