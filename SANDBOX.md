@@ -1,6 +1,7 @@
 # Differences from the code under test
 
-Code under test: `snowch-labs/course-and-lab-shared` at `406c5c0`:
+Code under test: `snowch-labs/course-and-lab-shared` at `a4001f5` (the
+first test, on 2026-12-19, used `406c5c0`; re-synced on 2026-12-20):
 `.github/workflows/release.yml`, `.github/workflows/release-checks.yml` and
 `platform/release/`, with the modules `pipeline.py` imports. The course side is
 in `snowch-labs/pipeline-sandbox-course`, which has its own SANDBOX.md.
@@ -59,7 +60,7 @@ The certificate identity follows from the repository name:
    `course-and-lab-shared` everywhere) and one test-only edit: in
    `test_refuses_what_the_course_refuses` the "other prefix" case replaces
    `b'  pipeline-'` instead of `b'  course-'`, because the sandbox mirror
-   prefix does not start with `course-`. All 121 tests pass.
+   prefix does not start with `course-`. All 132 tests pass at `a4001f5`.
 6. `.github/workflows/sandbox-probe.yml` is new and sandbox only. It logs what
    a `workflow_run`-triggered run reports (context, environment and OIDC
    claims) and the real stderr of `gh attestation verify` for failing cases.

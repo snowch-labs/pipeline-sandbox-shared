@@ -41,11 +41,20 @@ SECRETS = 'Keep secrets and sensitive work out of it.'
 # C Foundry's rule for the course home page, site/index.html at the course revision.
 HOME = ('Use trusted code only', 'Keep secrets out of the guest')
 LAUNCH = 'linux/site/index.html'
+LICENCES = ('GPL-2.txt', 'LGPL-2.txt', 'LGPL-2.1.txt')
+# Course rows SHA256SUMS must list, as the course builder ships them. C Foundry's release.py
+# requires the same rows. Listed rows must exist with their digests, so all of these are deployed.
+LISTED = (LAUNCH, 'linux/release.mjs', 'review/index.html', 'review/source-supplement.tar',
+          *('review/'+name for name in LICENCES))
 BOT = 'github-actions[bot]'
 COMMIT = re.compile('[0-9a-f]{40}')
 DIGEST = re.compile('[0-9a-f]{64}')
 EXPECT = {'source_sha256', 'fixed_inventory_sha256', 'profile_sha256'}
 ROW = re.compile('([0-9a-f]{64})  (.+)')
+# As C Foundry's VERSION in release.py: ASCII digits only and no leading zeros. Python's \d also
+# matches digits of other scripts.
+NUMBER = '(?:0|[1-9][0-9]*)'
+TAG = re.compile(fr'v{NUMBER}\.{NUMBER}\.{NUMBER}-rc\.{NUMBER}')
 # As C Foundry's release.py: lesson files come from the course, the bundle adds only these.
 RUNTIME = ('linux/', 'review/')
 MIRROR = 'pipeline-sandbox-shared/'
@@ -60,7 +69,6 @@ MANIFEST_LIMIT = 100_000
 CONTENTS_LIMIT = 1024**2
 VARIES = ('prepared.gz', 'trial.mjs', 'profile-data.mjs')
 NOTICES = ('OFFLINE.md', 'BUILD-LICENSE.txt')
-LICENCES = ('GPL-2.txt', 'LGPL-2.txt', 'LGPL-2.1.txt')
 ATTEMPTS = 8
 WAIT = 15
 READS = 7
@@ -71,6 +79,10 @@ PROOF_WAIT = 10
 
 class Unsure(Exception):
     """GitHub gave no definite answer in time. Nothing is withdrawn on this."""
+
+
+class Unproven(SystemExit):
+    """gh attestation verify did not pass. Its output does not tell a missing attestation from an outage."""
 
 
 def digest(stream):
@@ -94,8 +106,8 @@ def load(path=None):
         return None
     require(isinstance(m, dict) and {'tag', 'title', 'notes', 'course', 'assets'} <= set(m)
             <= {'tag', 'title', 'notes', 'course', 'assets', 'expect'}, 'Unexpected manifest fields')
-    require(text(m['tag']) and re.fullmatch(r'v\d+\.\d+\.\d+-rc\.\d+', m['tag']) and len(m['tag']) <= 64,
-            'Unexpected tag')
+    require(text(m['tag']) and TAG.fullmatch(m['tag']) and len(m['tag']) <= 64,
+            'Unexpected tag. Use vX.Y.Z-rc.N with ASCII digits and no leading zeros.')
     require(text(m['title']) and m['title'] and m['title'].strip() == m['title']
             and '\n' not in m['title'], 'Unexpected title')
     require(text(m['notes']) and re.fullmatch(r'notes/[A-Za-z0-9_-][A-Za-z0-9._-]*\.md', m['notes'])
@@ -153,6 +165,10 @@ def checked(env, read, head=True):
         require(merged(read, sha), 'The commit is not on main')
     rows = read(f'actions/workflows/release-checks.yml/runs?branch=main&event=push&head_sha={sha}')
     rows = rows['workflow_runs']
+    # A re-run keeps the run's id and puts it back in progress. When it passes, it starts another release run.
+    require(not rows or rows[0].get('head_sha') != sha or rows[0].get('status') == 'completed',
+            'The release-checks run for this commit is running again, for example after a re-run. '
+            'This run stops. The release run it starts when it passes will do the release.')
     expected = dict(head_sha=sha, head_branch='main', event='push', path=CHECKS,
                     status='completed', conclusion='success')
     require(rows and all(rows[0].get(k) == v for k, v in expected.items())
@@ -382,7 +398,8 @@ def unpacked(bundle, sources, inventory, m):
             'The shared source in source.tar differs from SHA256SUMS')
     shared = (mirror[0], item.size, rows[mirror[0]])
     names = [name[len(prefix):] for name in rows if name.startswith(prefix)]
-    require(LAUNCH in names, f'SHA256SUMS must list {prefix}{LAUNCH}')
+    for name in LISTED:
+        require(name in names, f'SHA256SUMS must list {prefix}{name}')
     total = 0
     for name in names:
         archive, item = bundle, regular(bundle, 'web/'+prefix+name)
@@ -457,14 +474,17 @@ def base(m):
     return f"https://github.com/{REPO}/releases/download/{m['tag']}/"
 
 
-def render(m, c, sha):
-    """Fill the reviewed notes with the digests of the files that were built."""
+def render(m, c, sha, template=None):
+    """Fill the reviewed notes with the digests of the files that were built.
+
+    template is the notes file at the commit that published, when that is not this checkout.
+    """
     values = dict(tag=m['tag'], title=m['title'], revision=sha, inventory_sha256=c['inventory'],
                   course=m['course']['revision'], course_repository=m['course']['repository'])
     for kind, name in m['assets'].items():
         values.update({kind+'_name': name, kind+'_url': base(m)+name,
                        kind+'_size': str(c['files'][name][0]), kind+'_sha256': c['files'][name][1]})
-    notes = (HERE/m['notes']).read_text().strip()
+    notes = ((HERE/m['notes']).read_text() if template is None else template).strip()
     for key, value in values.items():
         notes = notes.replace('{{'+key+'}}', value)
     require('{{' not in notes and '}}' not in notes, 'Unknown placeholder in the release notes')
@@ -495,10 +515,29 @@ def validate(row, m, c, sha, body, draft, suspended=False):
     require(seen == ({m['assets']['source']} if suspended else set(c['files'])), 'Incomplete release')
 
 
+class Refused(OSError):
+    """A download that gave no file: a status other than 200, or a redirect to a host not trusted."""
+
+
+class Redirect(delivery.TrustedRedirect):
+    """publish.py's trusted redirects. Its refusal exits, which here would count as a definite failure.
+
+    A new download host is not proof of a bad release, so a refused redirect is a failed download.
+    """
+
+    def redirect_request(self, *args, **kwargs):
+        try:
+            return super().redirect_request(*args, **kwargs)
+        except SystemExit as error:
+            raise Refused(f'Refused redirect: {error}') from None
+
+
 def fetch(opener, url, size, pin, path=None):
+    """Download one file and compare it. Only wrong bytes from a 200 answer are a definite failure."""
     with opener.open(url, timeout=120) as response, \
             (path.open('wb') if path else contextlib.nullcontext()) as out:
-        require(response.status == 200, 'Unexpected download status')
+        if response.status != 200:
+            raise Refused(f'Unexpected download status {response.status}')
         total, sha = 0, hashlib.sha256()
         while chunk := response.read(1024*1024):
             total += len(chunk)
@@ -514,11 +553,12 @@ def fetch(opener, url, size, pin, path=None):
 def anonymous(m, c, keep=None):
     """Download both public files without credentials and compare every byte.
 
-    Missing, slow and cut-off downloads are retried for several minutes. If
-    they still fail, that is an outage, not proof of a bad release. Complete
-    but different bytes fail at once. With keep, the files are saved there.
+    Missing, slow and cut-off downloads are retried for several minutes. So
+    are an unexpected status and a redirect to a host not trusted. If they
+    still fail, that is an outage, not proof of a bad release. Complete but
+    different bytes fail at once. With keep, the files are saved there.
     """
-    opener = urllib.request.build_opener(delivery.TrustedRedirect)
+    opener = urllib.request.build_opener(Redirect)
     for name, (size, pin) in c['files'].items():
         for attempt in range(1, ATTEMPTS+1):
             try:
@@ -648,7 +688,7 @@ def attested(path, commit):
         print(f'Attestation check {attempt} of {path.name} failed: {result.stderr.strip()}', flush=True)
         if attempt < PROOF_TRIES:
             time.sleep(PROOF_WAIT)
-    raise SystemExit(f'No attestation from {WORKFLOW} on main at {commit} for {path.name}')
+    raise Unproven(f'No attestation from {WORKFLOW} on main at {commit} for {path.name}')
 
 
 def emit(env, values):
@@ -696,6 +736,19 @@ def seal(env, root=SEALED):
     print('Built', json.dumps(c, sort_keys=True))
 
 
+def committed(read, path, commit):
+    """A file of this repository at a commit, through the contents API."""
+    return base64.b64decode(read(f'contents/{path}?ref={commit}')['content'])
+
+
+def inventory(bundle):
+    """The SHA-256 of SHA256SUMS in a downloaded bundle."""
+    with tar(bundle) as archive:
+        item = regular(archive, 'SHA256SUMS')
+        require(item, 'The public bundle has no SHA256SUMS')
+        return digest(archive.extractfile(item))
+
+
 def recheck(env, read, m, row):
     """Verify an earlier publication of this tag again. Never change its files."""
     files = {a['name']: [a['size'], a['digest'].removeprefix('sha256:')] for a in row['assets']
@@ -706,15 +759,19 @@ def recheck(env, read, m, row):
     target = read('git/ref/tags/'+m['tag'])['object']
     require(target['type'] == 'commit', 'Unexpected tag object')
     validate(row, m, c, target['sha'], None, draft=False)
-    require(all(pin in row['body'] for _, pin in files.values()), 'The notes do not state both digests')
     source = files[m['assets']['source']][1]
     require(pins(m).get('source_sha256', source) == source, 'Source differs from the manifest pin')
-    found = read(f"contents/{MANIFEST}?ref={target['sha']}")
-    require(json.loads(base64.b64decode(found['content'])) == m,
+    require(json.loads(committed(read, MANIFEST, target['sha'])) == m,
             'The tag does not point at a commit with this manifest')
+    template = committed(read, 'platform/release/'+m['notes'], target['sha']).decode()
     # A failed re-check only fails the run. It never withdraws a release that was verified when published.
     with tempfile.TemporaryDirectory(dir=env.get('RUNNER_TEMP') or None) as temp:
         anonymous(m, c, Path(temp))
+        # The notes must be exactly what publish wrote for these files, warnings included.
+        c['inventory'] = inventory(Path(temp)/m['assets']['offline'])
+        notes = render(m, c, target['sha'], template.replace('\r\n', '\n').replace('\r', '\n'))
+        require(row['body'].replace('\r\n', '\n').strip() == notes,
+                'The release notes differ from the reviewed notes for these files')
         # The attestation ties the bytes to this workflow on main at the tagged commit, not to this release.
         for name in sorted(files):
             attested(Path(temp)/name, target['sha'])
@@ -755,6 +812,12 @@ def earlier(env, read, m):
         incident(m, 'has a published release that is not for this commit')
     try:
         recheck(env, read, m, public[0])
+    except Unproven as error:
+        # A slow attestation service fails the same way as a missing attestation.
+        print(f"::error::{m['tag']} is published for this commit, but its attestation could not be "
+              f'confirmed ({error}). This run changed nothing. Re-run it later. If it fails again, '
+              'the files may not come from this workflow. Then treat it as an incident.', flush=True)
+        raise
     except SystemExit as error:
         incident(m, f'has a published release that fails the check ({error})')
     print(f"::notice::An earlier run published {m['tag']} from this commit. This run verified it and "

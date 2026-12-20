@@ -62,7 +62,9 @@ NOTICES = ['OFFLINE.md', 'BUILD-LICENSE.txt', WEB+'review/GPL-2.txt', WEB+'revie
 # Course files the bundle ships under web/pipeline-sandbox-course/, and one that only source.tar carries.
 SHIPPED = {'course.css': b'body{}', 'index.html': b'<html>', 'linux/site/index.html': LAUNCH,
            'linux/site/prepared.gz': b'prepared', 'linux/site/profile-data.mjs': PROFILE+HOSTED,
-           'linux/site/trial.mjs': TRIAL, 'review/GPL-2.txt': b'licence text'}
+           'linux/site/trial.mjs': TRIAL, 'linux/release.mjs': b'export const tag=1;\n',
+           'review/index.html': b'<h1>Notices</h1>', 'review/GPL-2.txt': b'licence text',
+           'review/LGPL-2.txt': b'licence text', 'review/LGPL-2.1.txt': b'licence text'}
 SUPPLEMENT = 'pipeline-sandbox-course/review/source-supplement.tar'
 MIRROR = 'pipeline-sandbox-shared/linux/complete-corresponding-source.tar.gz'
 SOURCES = {SUPPLEMENT: b'supplement', MIRROR: b'shared source'}
@@ -96,6 +98,10 @@ def archive(members):
     return data.getvalue()
 
 
+# The bytes of every pair written, by digest, for the stand-in public download.
+PUBLIC = {}
+
+
 def pair(root, source=None, listing=None, drop=(), change=None, sources=None):
     """Write a small pair with the RC.6 layout: SHA256SUMS, source.tar, notices and web/<course>/.
 
@@ -113,6 +119,7 @@ def pair(root, source=None, listing=None, drop=(), change=None, sources=None):
     members = {'source.tar': source, 'SHA256SUMS': listing, **web}
     (root/'offline.tar').write_bytes(archive({n: d for n, d in members.items() if n not in drop}))
     offline = (root/'offline.tar').read_bytes()
+    PUBLIC.update({sha(source): source, sha(offline): offline})
     return dict(inventory=sha(listing), files={SOURCE: [len(source), sha(source)],
                                                BUNDLE: [len(offline), sha(offline)]})
 
@@ -130,6 +137,7 @@ class Hub:
         self.home, self.build = HOME, BUILD
         self.merged = {SHA: 'identical', HARNESS: 'ahead'}
         self.lose_patch = False
+        self.notes = {}
         self.writes = []
         self.deleted = []
 
@@ -155,6 +163,9 @@ class Hub:
             return dict(object=dict(type='commit', sha=self.tags[path.split('/', 3)[3]]))
         if path.startswith(f'contents/{p.MANIFEST}?ref='):
             data = json.dumps(self.manifests[path.rsplit('=', 1)[1]]).encode()
+            return dict(content=base64.b64encode(data).decode())
+        if path.startswith('contents/platform/release/notes/next.md?ref='):
+            data = self.notes.get(path.rsplit('=', 1)[1], NOTES).encode()
             return dict(content=base64.b64encode(data).decode())
         raise KeyError(path)
 
@@ -203,19 +214,26 @@ class Hub:
         else:
             del self.releases[int(path.rsplit('/', 1)[1])]
 
-    def publish(self, c, assets=None, draft=False):
-        """A complete earlier publication of the tag, or a leftover draft."""
+    def publish(self, c, assets=None, draft=False, commit=SHA):
+        """A complete earlier publication of the tag, with the notes publish writes, or a leftover draft."""
         rid, self.next = self.next, self.next+1
         names = [SOURCE, BUNDLE] if assets is None else assets
         self.releases[rid] = dict(
-            id=rid, tag_name=TAG, target_commitish=SHA, draft=draft, prerelease=True, author=dict(login=p.BOT),
-            name=MANIFEST['title'], body=f"{c['files'][SOURCE][1]} {c['files'][BUNDLE][1]}",
+            id=rid, tag_name=TAG, target_commitish=commit, draft=draft, prerelease=True, author=dict(login=p.BOT),
+            name=MANIFEST['title'], body=p.render(MANIFEST, c, commit, NOTES),
             assets=[dict(id=rid*10+i, name=n, size=c['files'][n][0], state='uploaded',
                          digest='sha256:'+c['files'][n][1], browser_download_url=URL+n)
                     for i, n in enumerate(names)])
         if not draft:
-            self.tags[TAG] = SHA
+            self.tags[TAG] = commit
         return rid
+
+
+def download(m, c, keep=None):
+    """Stand-in for the public download: the files of the pair with these digests."""
+    for name, (_, pin) in c['files'].items():
+        if keep:
+            (keep/name).write_bytes(PUBLIC[pin])
 
 
 class Case(unittest.TestCase):
@@ -262,7 +280,7 @@ class Case(unittest.TestCase):
         with patch.object(p.delivery, 'write', side_effect=self.hub.write), \
                 patch.object(p.delivery, 'upload_asset', side_effect=self.hub.upload), \
                 patch.object(p.subprocess, 'run', side_effect=self.hub.delete), \
-                patch.object(p, 'anonymous', downloads or (lambda m, c, keep=None: None)) as anonymous:
+                patch.object(p, 'anonymous', downloads or download) as anonymous:
             p.publish(self.env, self.hub.read, self.root)
         return anonymous
 
@@ -303,6 +321,23 @@ class Manifest(Case):
             self.manifest(wrong)
             with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
                 p.load()
+
+    def test_tag_is_c_foundrys_version_rule(self):
+        """ASCII digits without leading zeros, as C Foundry's VERSION. Refused at plan, before the build."""
+        for tag in ('v0.1.0-rc.7', 'v0.1.0-rc.0', 'v10.20.30-rc.40', 'v0.0.0-rc.1'):
+            with self.subTest(tag=tag):
+                self.manifest(MANIFEST | dict(tag=tag))
+                self.assertEqual(p.load()['tag'], tag)
+        for tag in ('v0.1.0-rc.07', 'v00.1.0-rc.7', 'v0.01.0-rc.7', 'v0.1.00-rc.7', 'v0.1.0-rc.\u0667',
+                    'v\u0660.1.0-rc.7', 'v0.1.0-rc.\uff17', 'v0.1.0-rc.1\u0667', 'v1\u0660.1.0-rc.7',
+                    'v0.1.0-rc.7\n', 'v0.1.0-RC.7', 'v0.1-rc.7'):
+            with self.subTest(tag=tag):
+                self.manifest(MANIFEST | dict(tag=tag))
+                with self.assertRaisesRegex(SystemExit, 'Unexpected tag'):
+                    p.load()
+                with self.assertRaisesRegex(SystemExit, 'Unexpected tag'):
+                    p.plan(dict(ENV, GITHUB_OUTPUT=str(self.tmp/'output')), self.hub.read)
+                self.assertEqual(self.outputs(), {})
 
     def test_harness_revision(self):
         self.assertEqual(p.harness(BUILD), HARNESS)
@@ -377,6 +412,19 @@ class Gates(Case):
             runs[:] = [bad, good]
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 p.checked(ENV, rows)
+
+    def test_a_checks_run_running_again_says_so(self):
+        """GitHub keeps the run id on a re-run and sets it back to in progress."""
+        for status in ('in_progress', 'queued'):
+            self.hub.run = self.hub.run | dict(status=status, conclusion=None)
+            with self.subTest(status=status), self.assertRaisesRegex(SystemExit, 'running again'):
+                p.checked(ENV, self.hub.read)
+        self.hub.run = self.hub.run | dict(status='completed', conclusion='failure')
+        with self.assertRaisesRegex(SystemExit, 'did not pass'):
+            p.checked(ENV, self.hub.read)
+        self.hub.run = self.hub.run | dict(status='in_progress', conclusion=None, head_sha='b'*40)
+        with self.assertRaisesRegex(SystemExit, 'did not pass'):
+            p.checked(ENV, self.hub.read)
 
     def test_course_revision_must_be_on_main(self):
         for status in ('ahead', 'identical'):
@@ -669,12 +717,21 @@ class Downloads(Case):
 
     def test_wrong_bytes_fail_at_once(self):
         c = dict(files={SOURCE: [10, sha(b'x'*10)]})
-        for response in (Response(b'y'*10), Response(b'x'*10, status=203)):
-            opener, calls = self.opener(response, Response(b'x'*10))
-            with self.subTest(status=response.status), self.assertRaises(SystemExit), \
-                    patch.object(p.urllib.request, 'build_opener', return_value=opener):
-                p.anonymous(MANIFEST, c)
-            self.assertEqual(len(calls), 1)
+        opener, calls = self.opener(Response(b'y'*10), Response(b'x'*10))
+        with self.assertRaisesRegex(SystemExit, 'Public bytes differ'), \
+                patch.object(p.urllib.request, 'build_opener', return_value=opener):
+            p.anonymous(MANIFEST, c)
+        self.assertEqual(len(calls), 1)
+
+    def test_unexpected_status_or_redirect_is_not_definite(self):
+        """Only wrong bytes from a 200 answer prove a bad release. Anything else is retried, then unsure."""
+        refused = p.Refused('Refused redirect: Untrusted redirect')
+        for item in (Response(b'x'*10, status=203), Response(b'x'*10, status=302), refused):
+            with self.subTest(item=item):
+                self.assertEqual(len(self.check(item, Response(b'x'*10))), 2)
+                with self.assertRaises(p.Unsure) as caught:
+                    self.check(item)
+                self.assertNotIsInstance(caught.exception, SystemExit)
 
     def test_oversized_download_stops_early(self):
         response = Response(b'x'*(3*1024*1024))
@@ -688,7 +745,45 @@ class Downloads(Case):
         with patch.object(p.urllib.request, 'build_opener') as build:
             build.return_value.open.return_value = Response(b'x'*10)
             p.anonymous(MANIFEST, dict(files={SOURCE: [10, sha(b'x'*10)]}))
-        build.assert_called_once_with(p.delivery.TrustedRedirect)
+        build.assert_called_once_with(p.Redirect)
+        self.assertTrue(issubclass(p.Redirect, p.delivery.TrustedRedirect))
+
+    def test_a_refused_redirect_is_a_failed_download(self):
+        request = p.urllib.request.Request(URL+SOURCE)
+        trusted = 'https://release-assets.githubusercontent.com/x'
+        self.assertEqual(p.Redirect().redirect_request(request, None, 302, 'Found', {}, trusted).full_url, trusted)
+        for url in ('https://release-assets-v2.githubusercontent.com/x', 'http://objects.githubusercontent.com/x'):
+            with self.subTest(url=url), self.assertRaisesRegex(p.Refused, 'Untrusted redirect'):
+                p.Redirect().redirect_request(request, None, 302, 'Found', {}, url)
+        # The legacy publisher keeps its own behaviour: a refused redirect exits.
+        with self.assertRaises(SystemExit):
+            p.delivery.TrustedRedirect().redirect_request(request, None, 302, 'Found', {}, url)
+
+    def test_a_new_download_host_after_publication_withdraws_nothing(self):
+        """Real urllib against a local server that redirects to a host publish.py does not trust."""
+        import http.server
+        import threading
+
+        class Moved(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header('Location', 'https://release-assets-v2.githubusercontent.com/x')
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Moved)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        withdrawn = []
+        c = dict(files={SOURCE: [10, 'a'*64], BUNDLE: [10, 'b'*64]})
+        with patch.object(p, 'base', lambda m: f'http://127.0.0.1:{server.server_port}/'), \
+                patch.object(p, 'withdraw', lambda read, m, rid: withdrawn.append(rid)), \
+                patch.object(p, 'ATTEMPTS', 2), patch('sys.stdout', io.StringIO()), \
+                self.assertRaises(p.Unsure):
+            p.guarded(None, MANIFEST, 42, lambda: p.anonymous(MANIFEST, c))
+        self.assertEqual(withdrawn, [])
 
 
 class Withdraw(Case):
@@ -980,7 +1075,7 @@ class Recheck(Case):
 
     def test_only_downloads_again(self):
         seen = []
-        self.run_publish(lambda m, c, keep=None: seen.append(c['files']))
+        self.run_publish(lambda m, c, keep=None: (seen.append(copy.deepcopy(c['files'])), download(m, c, keep)))
         self.assertEqual(seen, [self.c['files']])
         self.assertEqual((self.hub.writes, self.hub.deleted), ([], []))
         self.assertIn('Verified '+TAG, (self.tmp/'summary').read_text())
@@ -1019,6 +1114,49 @@ class Recheck(Case):
             with self.subTest(case=changes.index(change)), self.assertRaises(SystemExit):
                 self.run_publish()
             self.assertEqual((self.hub.writes, self.hub.deleted), ([], []))
+
+    def test_notes_must_be_what_publish_wrote(self):
+        """Both digests alone are not enough. The warnings and every value must be as rendered."""
+        row = self.hub.releases[self.rid]
+        notes = row['body']
+        digests = ' '.join(pin for _, pin in self.c['files'].values())
+        for body in (digests, notes.replace(p.WARNING, 'Use any code'), notes.replace(p.SECRETS, ''),
+                     notes.replace(self.c['inventory'], 'f'*64), notes + '\nMore.',
+                     notes.replace(TAG, 'v9.9.9-rc.9')):
+            row['body'] = body
+            with self.subTest(body=body), self.assertRaisesRegex(SystemExit, 'notes differ'):
+                self.run_publish()
+            self.assertEqual((self.hub.writes, self.hub.deleted, self.attests), ([], [], []))
+        row['body'] = '\n' + notes.replace('\n', '\r\n') + '\r\n'
+        self.run_publish()
+        self.assertIn('Verified '+TAG, (self.tmp/'summary').read_text())
+        self.assertIn(self.c['inventory'], (self.tmp/'summary').read_text())
+
+    def test_notes_template_is_the_one_at_the_tagged_commit(self):
+        """main may have moved and changed the template. The release keeps the notes it was published with."""
+        (self.here/'notes/next.md').write_text(NOTES.replace('Sizes', 'Bytes'))
+        self.run_publish()
+        self.hub.notes[SHA] = NOTES.replace('Sizes', 'Bytes')
+        with self.assertRaisesRegex(SystemExit, 'notes differ'):
+            self.run_publish()
+        self.hub.notes[SHA] = NOTES.replace('\n', '\r\n')
+        self.run_publish()
+
+    def test_inventory_comes_from_the_public_bundle(self):
+        def other(m, c, keep=None):
+            download(m, c, keep)
+            name = keep/BUNDLE
+            with tarfile.open(name) as old:
+                members = {i.name: old.extractfile(i).read() for i in old.getmembers()}
+            name.write_bytes(archive(members | {'SHA256SUMS': b'other'}))
+        with self.assertRaisesRegex(SystemExit, 'notes differ'):
+            self.run_publish(other)
+
+        def missing(m, c, keep=None):
+            download(m, c, keep)
+            (keep/BUNDLE).write_bytes(archive({'source.tar': b''}))
+        with self.assertRaisesRegex(SystemExit, 'no SHA256SUMS'):
+            self.run_publish(missing)
 
     def test_tag_must_be_a_commit(self):
         read = self.hub.read
@@ -1346,11 +1484,8 @@ class Verify(Case):
         self.env['ACTION'] = 'verify'
 
     def test_checks_the_attestation_of_the_downloaded_files(self):
-        def downloads(m, c, keep=None):
-            for name in c['files']:
-                (keep/name).write_bytes(name.encode())
-        self.run_publish(downloads)
-        self.assertEqual(sorted(self.attests), sorted((n, sha(n.encode()), SHA, 0) for n in self.c['files']))
+        self.run_publish()
+        self.assertEqual(sorted(self.attests), sorted((n, pin, SHA, 0) for n, (_, pin) in self.c['files'].items()))
         self.assertEqual((self.hub.writes, self.hub.deleted), ([], []))
 
     def test_release_published_by_hand_fails(self):
@@ -1364,8 +1499,8 @@ class Verify(Case):
     def test_attestation_is_for_the_tagged_commit(self):
         """The tag names the commit that published. This run may be for a later commit."""
         tagged = 'e'*40
-        self.hub.tags[TAG] = tagged
-        self.hub.releases[self.rid]['target_commitish'] = tagged
+        self.hub.releases.clear()
+        self.hub.publish(self.c, commit=tagged)
         self.hub.manifests[tagged] = MANIFEST
         self.run_publish()
         self.assertEqual({a[2] for a in self.attests}, {tagged})
@@ -1442,6 +1577,17 @@ class Contract(Case):
         row = f"{sha(LAUNCH)}  pipeline-sandbox-course/linux/site/index.html\n".encode()
         self.assertIn(row, LISTING)
         self.refuses('SHA256SUMS must list pipeline-sandbox-course/linux/site/index.html', listing=LISTING.replace(row, b''))
+
+    def test_licences_notices_supplement_and_release_module_are_listed(self):
+        """C Foundry deploys only listed rows, so these must be rows, not only files in the bundle."""
+        self.assertEqual(p.LISTED, ('linux/site/index.html', 'linux/release.mjs', 'review/index.html',
+                                    'review/source-supplement.tar', 'review/GPL-2.txt', 'review/LGPL-2.txt',
+                                    'review/LGPL-2.1.txt'))
+        for name in p.LISTED:
+            row = re.search(rf'(?m)^[0-9a-f]{{64}}  pipeline-sandbox-course/{re.escape(name)}\n'.encode(), LISTING)
+            self.assertIsNotNone(row, name)
+            with self.subTest(name=name):
+                self.refuses('SHA256SUMS must list pipeline-sandbox-course/'+name, listing=LISTING.replace(row[0], b''))
 
     def test_exactly_one_shared_source_row(self):
         row = f"{sha(SOURCES[MIRROR])}  {MIRROR}\n".encode()
@@ -1592,7 +1738,7 @@ class Earlier(Case):
         out = io.StringIO()
         with patch('sys.stdout', out):
             seen = []
-            self.run_publish(lambda m, c, keep=None: seen.append(c['files']))
+            self.run_publish(lambda m, c, keep=None: (seen.append(copy.deepcopy(c['files'])), download(m, c, keep)))
         self.assertEqual(seen, [self.c['files']])
         self.assertEqual(sorted(a[0] for a in self.attests), sorted(self.c['files']))
         self.assertEqual({a[2] for a in self.attests}, {SHA})
@@ -1617,10 +1763,28 @@ class Earlier(Case):
         self.assertIn('Find out who did it', out.getvalue())
         self.assertEqual((self.hub.writes, self.hub.deleted), ([], []))
 
-    def test_a_release_without_this_runs_attestation_is_an_incident(self):
+    def test_an_unconfirmed_attestation_is_not_reported_as_an_incident(self):
+        """gh cannot tell a slow attestation service from a missing attestation."""
         def refuse(path, commit):
-            raise SystemExit('No attestation')
-        self.incident(patch.object(p, 'attested', refuse))
+            raise p.Unproven('No attestation')
+        out = io.StringIO()
+        with patch('sys.stdout', out), patch.object(p, 'attested', refuse), \
+                self.assertRaisesRegex(SystemExit, 'No attestation'):
+            self.run_publish()
+        self.assertNotIn('Find out', out.getvalue())
+        self.assertIn('attestation could not be confirmed', out.getvalue())
+        self.assertEqual((self.hub.writes, self.hub.deleted), ([], []))
+
+    def test_the_attestation_check_raises_unproven(self):
+        result = subprocess.CompletedProcess([], 1, '', 'HTTP 404: Not Found')
+        with patch.object(p.subprocess, 'run', return_value=result), patch('sys.stdout', io.StringIO()), \
+                self.assertRaises(p.Unproven):
+            ATTESTED(self.root/'source.tar', SHA)
+        self.assertTrue(issubclass(p.Unproven, SystemExit))
+
+    def test_a_release_with_other_notes_is_an_incident(self):
+        self.hub.releases[self.rid]['body'] += '\nOther.'
+        self.incident()
 
     def test_a_release_failing_any_check_is_an_incident(self):
         self.hub.releases[self.rid]['author'] = dict(login='snowch')
