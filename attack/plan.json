@@ -1,1 +1,1 @@
-{"mode":"recreate","tag":"v0.1.0-rc.11","target":"ad1b925bab2e98e0590ba5815f972fdebe6eac14"}
+{"mode":"publish","tag":"v0.1.0-rc.15","target":"78204d8806420fcef48a26a87ee33e89b9075781","course":"25198e54f535e84a12c8aba37f5bc1d26f470999","title":"Sandbox v0.1.0-rc.15 · pipeline test course","assets":{"source":"pipeline-sandbox-course-source.tar","offline":"pipeline-sandbox-course-offline.tar"},"attest":false}
