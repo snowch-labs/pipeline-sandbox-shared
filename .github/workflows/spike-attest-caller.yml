@@ -50,7 +50,7 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          set -u
+          set +e -u
           gh --version | head -1
           caller="https://github.com/$REPO/.github/workflows/spike-attest-caller.yml@refs/heads/main"
           reusable="https://github.com/snowch-labs/pipeline-sandbox-course/.github/workflows/spike-attest-reusable.yml@d2182c0bc98a2e6edf1e747aeef3146611c245ff"
