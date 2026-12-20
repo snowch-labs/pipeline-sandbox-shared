@@ -1,0 +1,94 @@
+name: OFFLINE archive and network probes
+# SANDBOX SPIKE ONLY (offline facts, course-and-lab-shared issue 46).
+# Fact 7: packs the runtime version folder with a small launcher into a tar,
+# unpacks it in a fresh folder, serves it on 127.0.0.1 with a plain static
+# server, and starts it in each engine with every other request sent to a dead
+# proxy. Then checks what a page on HTTPS Pages may load from 127.0.0.1.
+# Fact 8: release asset fetch from a Pages page, and the raw response headers.
+on:
+  workflow_dispatch:
+    inputs:
+      tree_run:
+        description: Run ID of offline-runtime-pages.yml that built the runtime-tree artifact
+        required: true
+        type: string
+      browsers:
+        description: Comma-separated engines
+        type: string
+        default: chromium,firefox,webkit
+permissions: {}
+env:
+  VERSION: v0.2.0-rc.1
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-tree
+          path: .work
+          run-id: ${{ inputs.tree_run }}
+          github-token: ${{ github.token }}
+      - name: Build the archive and unpack it in a fresh folder
+        run: |
+          set -euo pipefail
+          mkdir -p .work/tree && tar -C .work/tree -xf .work/runtime-tree.tar
+          python3 -I offline/stage.py full ".work/tree/$VERSION" .work/site
+          cp offline/archive/start.html offline/archive/start.mjs ".work/site/$VERSION/"
+          t=$SECONDS
+          tar -C .work/site -cf "$RUNNER_TEMP/runtime-offline.tar" "$VERSION"
+          echo "tar_seconds=$((SECONDS - t))"; t=$SECONDS
+          gzip -6 -k "$RUNNER_TEMP/runtime-offline.tar"
+          echo "gzip_seconds=$((SECONDS - t))"
+          ls -l "$RUNNER_TEMP"/runtime-offline.tar*
+          echo "files=$(tar -tf "$RUNNER_TEMP/runtime-offline.tar" | grep -vc '/$')"
+          sha256sum "$RUNNER_TEMP"/runtime-offline.tar*
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" -xf "$RUNNER_TEMP/runtime-offline.tar"
+          (cd "$RUNNER_TEMP/unpacked/$VERSION" && sha256sum -c --quiet SHA256SUMS && echo "SHA256SUMS ok after unpacking")
+      - name: Release asset response headers (fact 8)
+        run: |
+          set -u
+          for u in https://github.com/snowch-labs/course-and-lab-shared/releases/download/v0.1.0-rc.1/SHA256SUMS \
+                   https://github.com/snowch-labs/course-and-lab-shared/releases/download/v0.1.0-rc.7/c-foundry-source.tar; do
+            echo "=== GET $u with Origin, no redirect following"
+            curl -sS -o /dev/null -D - -H 'Origin: https://snowch-labs.github.io' "$u" | grep -iE '^(HTTP|location|access-control|cache-control|content-type|content-length)' | sed -E 's/(X-Amz-[A-Za-z]+=|sig=|se=|sp=|skoid=|sktid=|skt=|ske=|sks=|skv=|sv=|sr=|rscd=|rsct=|jwt=)[^&]*/\1.../g'
+            loc=$(curl -sS -o /dev/null -w '%{redirect_url}' "$u")
+            echo "=== GET redirect target on $(echo "$loc" | cut -d/ -f3) with Origin"
+            curl -sS -r 0-0 -o /dev/null -D - -H 'Origin: https://snowch-labs.github.io' "$loc" | grep -iE '^(HTTP|access-control|cache-control|content-type|content-length|content-range)'
+            echo "=== OPTIONS preflight on the redirect target"
+            curl -sS -X OPTIONS -o /dev/null -D - -H 'Origin: https://snowch-labs.github.io' -H 'Access-Control-Request-Method: GET' "$loc" | grep -iE '^(HTTP|access-control)'
+          done
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+      - name: Install the driver and the browsers
+        run: |
+          set -eu
+          npm ci --prefix offline/archive --ignore-scripts --no-audit --no-fund
+          (cd offline/archive && npx playwright install --with-deps firefox webkit)
+      - name: Serve the unpacked archive and drive the browsers
+        env:
+          BROWSERS: ${{ inputs.browsers }}
+          FOLDER: ${{ env.VERSION }}
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/unpacked"
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory "$dir" > "$RUNNER_TEMP/plain.log" 2>&1 &
+          node offline/archive/serve.cjs 8124 --map "/=$dir" --cors --log 2> "$RUNNER_TEMP/cors.log" &
+          sleep 2
+          curl -sS -D - -o /dev/null "http://127.0.0.1:8123/$VERSION/start.html" | head -5
+          export CHROMIUM="$(command -v google-chrome)"
+          google-chrome --version
+          node offline/archive/test.cjs | tee "$RUNNER_TEMP/archive.jsonl"
+          echo "=== plain server requests: $(grep -c 'GET' "$RUNNER_TEMP/plain.log" || true)"
+          echo "=== CORS server log (first lines with an Origin)"
+          grep -E ' https?://' "$RUNNER_TEMP/cors.log" | head -20 || true
+          { echo '```'; cut -c1-2500 "$RUNNER_TEMP/archive.jsonl"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
