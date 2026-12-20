@@ -1,0 +1,26 @@
+name: SPIKE Pages full check
+# SANDBOX SPIKE ONLY (runtime release contract, section 7, test 3). Fetches
+# every file of a spike layout from this repository's Pages site and compares
+# it with a rebuild of the same layout.
+on:
+  workflow_dispatch:
+    inputs:
+      layout:
+        description: t12, t3a, t3b, t3c or restore
+        required: true
+        type: string
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: curl -sS "https://snowch-labs.github.io/pipeline-sandbox-shared/spike-marker.txt?t=$RANDOM"
+      - env:
+          LAYOUT: ${{ inputs.layout }}
+        run: python3 -I spike/check.py "$LAYOUT"
