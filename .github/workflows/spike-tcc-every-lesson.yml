@@ -67,6 +67,7 @@ jobs:
             "$RUNNER_TEMP/supplement/tools" "$RUNNER_TEMP/runtime" > "$RUNNER_TEMP/capture.json"
           head -c 3000 "$RUNNER_TEMP/capture.json"; echo
       - name: TinyCC headers and runtime library sources (sizes, licence lines)
+        continue-on-error: true
         working-directory: ${{ runner.temp }}/supplement/tools/src
         run: |
           set -euo pipefail
@@ -79,8 +80,8 @@ jobs:
           done
           head -20 COPYING; grep -n -i -B2 -A8 'include\|libtcc1\|RELICENSING' debian/copyright | head -80
           ls RELICENSING 2>/dev/null && head -40 RELICENSING || true
-          grep -n 'TCC_PREDEFS\|tccdefs' configure Makefile | head -20
-          grep -n 'CONFIG_TCC_PREDEFS\|tccdefs' config.h config.mak 2>/dev/null || true
+          sed -n 1,48p debian/copyright
+          grep -n 'TCC_PREDEFS\|tccdefs' configure Makefile config.h config.mak 2>/dev/null | head -20 || true
       - name: Lesson programs (C Foundry tests' extraction) and generated programs
         run: |
           set -euo pipefail
