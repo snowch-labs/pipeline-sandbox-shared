@@ -14,6 +14,9 @@ on:
       reps:
         description: repetitions per measurement
         default: '5'
+      networks:
+        description: loopback, limited (100 Mbit/s 40 ms), slow (20 Mbit/s 80 ms)
+        default: loopback,limited
 
 permissions:
   contents: read
@@ -81,6 +84,7 @@ jobs:
         working-directory: ${{ runner.temp }}/runtime-linux/tools/capture
         env:
           REPS: ${{ inputs.reps }}
+          NETWORKS: ${{ inputs.networks }}
         run: |
           set -euo pipefail
           cp "$GITHUB_WORKSPACE/spike/warm-gcc/measure.cjs" .

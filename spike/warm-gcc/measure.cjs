@@ -13,6 +13,9 @@ const {serve} = require('./serve.cjs');
 const stage = require('./stage.cjs');
 
 const REPS = Number(process.env.REPS || 5);
+// loopback: no throttle. limited: 100 Mbit/s, 40 ms. slow: 20 Mbit/s, 80 ms.
+const NETWORKS = (process.env.NETWORKS || 'loopback,limited').split(',');
+const THROTTLE = {limited: {latency: 40, down: 100e6, up: 20e6}, slow: {latency: 80, down: 20e6, up: 5e6}};
 const BLANK = Buffer.from('<!doctype html><meta charset="utf-8"><title>spike</title>');
 const HELLO = '#include <stdio.h>\nint main(void){printf("hello %d\\n", 42);return 0;}\n';
 const median = (a) => { const s = a.filter((x) => x != null).sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
@@ -46,11 +49,12 @@ async function session(server, folder, network, compilers) {
     const context = await browser.newContext({serviceWorkers: 'block'});
     const page = await context.newPage();
     page.setDefaultTimeout(600000);
-    if (network === 'limited') {
+    const t = THROTTLE[network];
+    if (t) {
       const cdp = await context.newCDPSession(page);
       await cdp.send('Network.enable');
-      await cdp.send('Network.emulateNetworkConditions', {offline: false, latency: 40,
-        downloadThroughput: 100e6 / 8, uploadThroughput: 20e6 / 8});
+      await cdp.send('Network.emulateNetworkConditions', {offline: false, latency: t.latency,
+        downloadThroughput: t.down / 8, uploadThroughput: t.up / 8});
     }
     const origin = 'http://127.0.0.1:' + server.port;
     await page.goto(origin + '/check/');
@@ -94,7 +98,7 @@ async function main([normalOut, warmOut]) {
   }
   const results = [];
   try {
-    for (const network of ['loopback', 'limited']) {
+    for (const network of NETWORKS) {
       for (let i = 0; i < REPS; i++) {
         for (const name of ['normal', 'warm']) {
           const {server, folder} = servers[name];
@@ -113,7 +117,7 @@ async function main([normalOut, warmOut]) {
     for (const {server} of Object.values(servers)) await server.close();
   }
   console.log('## variant | network | start | n | restored | ready ms | 1st build page ms | 1st guest ms | 1st blocks | 1st MB | 2nd build page ms | 2nd guest ms');
-  for (const network of ['loopback', 'limited']) for (const name of ['normal', 'warm']) for (const kind of ['gcc', 'tcc']) {
+  for (const network of NETWORKS) for (const name of ['normal', 'warm']) for (const kind of ['gcc', 'tcc']) {
     const rows = results.filter((r) => r.variant === name && r.network === network && r.kind === kind);
     const b = (j, k) => r0(median(rows.map((r) => r.builds[j][k])));
     console.log('## ' + [name, network, kind === 'gcc' ? 'GCC then GCC' : 'TinyCC then GCC', rows.length,
