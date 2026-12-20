@@ -1,0 +1,75 @@
+name: SPIKE runtime Pages
+# SANDBOX SPIKE ONLY (runtime release contract, section 7, tests 1 to 3).
+# Serves a test runtime site on this repository's Pages. Layouts:
+#   t12      v0/ = the RC.7 linux/ tree with the snapshot binding moved to v0,
+#            v1/ = byte copy of v0 (binding still names v0), plus a 2-core loader copy
+#   t3a/b/c  v0/ = the RC.7 linux/ tree, padded with random files to 0.65, 1.05, 1.10 GB
+#   restore  only the original pages/ directory (removes every spike file)
+# The poll job requests a marker and two files about once a second while the deploy runs.
+on:
+  workflow_dispatch:
+    inputs:
+      layout:
+        description: t12, t3a, t3b, t3c or restore
+        required: true
+        type: string
+      poll:
+        description: Poll the site during the deploy
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the site
+        env:
+          LAYOUT: ${{ inputs.layout }}
+        run: python3 -I spike/stage.py "$LAYOUT" site
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+          retention-days: 1
+  deploy:
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - run: date -u +%FT%T.%3NZ
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          timeout: 1800000
+      - if: always()
+        run: date -u +%FT%T.%3NZ
+  poll:
+    if: inputs.poll
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Poll until five minutes after the deploy job ends
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: python3 -I spike/poll.py
