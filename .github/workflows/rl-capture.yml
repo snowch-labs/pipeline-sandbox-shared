@@ -1,0 +1,39 @@
+name: RL synthetic capture
+# Sandbox only. Stands in for runtime-linux's capture.yml with the artifact it
+# needs: a synthetic prepared.gz of a few bytes and its capture report. No
+# third-party binaries. See rl/SANDBOX.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Write a synthetic snapshot and its report
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/snapshot"
+          cd rl/tools/release
+          python3 -B - "$RUNNER_TEMP/snapshot" <<'PY'
+          import json, sys
+          from pathlib import Path
+          import fixtures as fx
+          out = Path(sys.argv[1])
+          (out/'prepared.gz').write_bytes(fx.STATE)
+          d = {'machine': 'm', 'bytes': len(fx.STATE), 'raw': 99, 'sha256': fx.sha(fx.STATE), 'helper': 'h'}
+          (out/'capture.json').write_text(json.dumps({'stage': {'descriptor': d}}))
+          print(json.dumps(d))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot
+          path: ${{ runner.temp }}/snapshot
+          retention-days: 3
+          if-no-files-found: error
