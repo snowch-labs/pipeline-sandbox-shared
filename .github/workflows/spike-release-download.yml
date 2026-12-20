@@ -1,0 +1,95 @@
+name: SPIKE release download and immutable release
+# SANDBOX SPIKE ONLY (runtime release contract, section 7, test 5).
+# download: fetches each RC.7 source release file (and the RC.4 base source)
+#   with curl and no credentials, prints every hop of the redirect chain
+#   (host, path and query parameter names only) and compares the bytes.
+# immutable: only when asked, and only after release immutability is turned on
+#   for this repository. Publishes one test release, tag spike-immutable-1, with
+#   one small asset, then tries to change it with this workflow's token.
+on:
+  workflow_dispatch:
+    inputs:
+      download:
+        type: boolean
+        default: true
+      immutable:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  download:
+    if: inputs.download
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - name: Download without credentials
+        run: |
+          set -u
+          env | grep -i -E 'token|auth' | sed 's/=.*/=<set>/' || echo "no token-like variables in the environment"
+          test -e ~/.netrc && echo "netrc present" || echo "no ~/.netrc"
+          base=https://github.com/snowch-labs/course-and-lab-shared/releases/download
+          while read -r tag name size sha; do
+            url="$base/$tag/$name"
+            echo "################ $url"
+            start=$(date +%s.%N)
+            curl -sS -L --proto '=https' -o "$name" -D hops.txt \
+              -w 'final_status=%{http_code} redirects=%{num_redirects} size=%{size_download} time=%{time_total}s speed=%{speed_download}B/s final_host=%{url_effective}\n' \
+              "$url" | sed -E 's#(final_host=https://[^/]+)[^ ]*#\1#'
+            grep -i -E '^(HTTP/|location:|content-length:|content-type:|server:)' hops.txt \
+              | sed -E 's#(location: https?://[^/?]+[^?]*)\?(.*)#\1?<query: \2>#I' \
+              | sed -E 's#=[^&>]*#=…#g' | tr -d '\r'
+            got_size=$(stat -c %s "$name"); got_sha=$(sha256sum "$name" | cut -d' ' -f1)
+            echo "expected size=$size sha256=$sha"
+            echo "received size=$got_size sha256=$got_sha"
+            [[ "$got_size" == "$size" && "$got_sha" == "$sha" ]] && echo "BYTES MATCH" || echo "BYTES DIFFER"
+            rm -f "$name"
+          done <<'EOF'
+          v0.1.0-rc.7 c-foundry-source.tar 792381440 ba7d605f73ba21cbc1ecf434a991b4da5f57c241178b1fbaf9741b18e8f660c0
+          v0.1.0-rc.7 c-foundry-offline.tar 1096826880 608aed428bdddeb25cdb97ae2c9f0d492e3241b5e034033a4d6e5e0775609a1d
+          v0.1.0-rc.4 complete-corresponding-source.tar 816824320 9979ae93bf509671d94be769a554af8a1d70cc9c28f0adfc15f3e3780a6a7e08
+          EOF
+          echo "################ API asset route (anonymous, first KiB only)"
+          curl -sS -L -r 0-1023 -o /dev/null -D hops.txt -H 'Accept: application/octet-stream' \
+            -w 'final_status=%{http_code} redirects=%{num_redirects} size=%{size_download}\n' \
+            https://api.github.com/repos/snowch-labs/course-and-lab-shared/releases/assets/909726165
+          grep -i -E '^(HTTP/|location:|x-ratelimit-limit:|x-ratelimit-remaining:)' hops.txt \
+            | sed -E 's#(location: https?://[^/?]+[^?]*)\?(.*)#\1?<query: \2>#I' | sed -E 's#=[^&>]*#=…#g' | tr -d '\r'
+  immutable:
+    if: inputs.immutable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Publish a test release and try to change it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -u
+          gh --version | head -1
+          tag=spike-immutable-1
+          echo "== immutable-releases setting (token view)"; gh api "repos/$REPO/immutable-releases" 2>&1 | head -3; echo
+          id=$(gh api -X POST "repos/$REPO/releases" -f tag_name=$tag -f target_commitish="$SHA" \
+            -f name='SPIKE immutable release test - delete me' -f body='Sandbox spike for the runtime release contract, test 5.' \
+            -F draft=true -F prerelease=true --jq .id)
+          echo "draft release id $id"
+          printf 'spike asset\n' > spike-asset.txt
+          curl -sS -o up.json -w 'upload while draft: HTTP %{http_code}\n' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: text/plain' --data-binary @spike-asset.txt \
+            "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=spike-asset.txt"
+          asset=$(python3 -I -c "import json;print(json.load(open('up.json')).get('id'))")
+          gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false --jq '{draft,immutable,tag_name}'
+          echo "== after publish"; gh api "repos/$REPO/releases/$id" --jq '{draft,immutable,prerelease,assets:[.assets[]|{name,digest}]}'
+          printf 'second\n' > second.txt
+          curl -sS -o r.json -w 'upload after publish: HTTP %{http_code}\n' -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: text/plain' --data-binary @second.txt \
+            "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=second.txt"; head -c 300 r.json; echo
+          echo "== rename asset"; gh api -X PATCH "repos/$REPO/releases/assets/$asset" -f name=renamed.txt 2>&1 | head -c 300; echo
+          echo "== delete asset"; gh api -X DELETE "repos/$REPO/releases/assets/$asset" 2>&1 | head -c 300; echo
+          echo "== edit release notes"; gh api -X PATCH "repos/$REPO/releases/$id" -f body='edited' --jq '{immutable,body}' 2>&1 | head -c 300; echo
+          echo "== final state"; gh api "repos/$REPO/releases/$id" --jq '{draft,immutable,body,assets:[.assets[]|{name,id,digest}]}'
+          echo "== gh release verify"; gh release verify "$tag" -R "$REPO" 2>&1 | tail -n 8
+          echo "== gh release verify-asset"; gh release verify-asset "$tag" spike-asset.txt -R "$REPO" 2>&1 | tail -n 5

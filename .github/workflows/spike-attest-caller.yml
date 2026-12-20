@@ -1,0 +1,102 @@
+name: SPIKE attest caller
+# SANDBOX SPIKE ONLY (runtime release contract, section 7, test 4). This
+# repository stands in for a runtime repository. One job attests directly; one
+# calls a reusable workflow in pipeline-sandbox-course (the platform stand-in)
+# by commit, which attests. The verify job prints each certificate's identity
+# fields and tries gh attestation verify with both candidate identities.
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  direct:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - run: printf 'spike direct attestation run %s attempt %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > direct-subject.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: direct-subject.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: direct-subject
+          path: direct-subject.txt
+          retention-days: 1
+  reusable:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: snowch-labs/pipeline-sandbox-course/.github/workflows/spike-attest-reusable.yml@d2182c0bc98a2e6edf1e747aeef3146611c245ff
+    with:
+      label: cross-repository-by-commit
+  verify:
+    needs: [direct, reusable]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - name: Read the certificates and verify with each identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -u
+          gh --version | head -1
+          caller="https://github.com/$REPO/.github/workflows/spike-attest-caller.yml@refs/heads/main"
+          reusable="https://github.com/snowch-labs/pipeline-sandbox-course/.github/workflows/spike-attest-reusable.yml@d2182c0bc98a2e6edf1e747aeef3146611c245ff"
+          reusable_ref="https://github.com/snowch-labs/pipeline-sandbox-course/.github/workflows/spike-attest-reusable.yml@refs/heads/main"
+          for f in direct-subject.txt reusable-subject.txt; do
+            d=$(sha256sum "$f" | cut -d' ' -f1)
+            echo "################ $f sha256:$d"
+            gh api "repos/$REPO/attestations/sha256:$d" > att.json
+            python3 -I - <<'EOF'
+          import base64, json, subprocess
+          a = json.load(open('att.json'))['attestations']
+          print('attestations found:', len(a))
+          for x in a:
+              b = x['bundle']
+              vm = b['verificationMaterial']
+              raw = (vm.get('certificate') or {}).get('rawBytes') or vm['x509CertificateChain']['certificates'][0]['rawBytes']
+              open('cert.der', 'wb').write(base64.b64decode(raw))
+              text = subprocess.run(['openssl', 'x509', '-inform', 'DER', '-in', 'cert.der', '-noout', '-text'],
+                                    capture_output=True, text=True).stdout
+              keep = False
+              for line in text.splitlines():
+                  s = line.strip()
+                  if 'Subject Alternative Name' in s or s.startswith('1.3.6.1.4.1.57264.1.'):
+                      keep = True
+                      print(s)
+                      continue
+                  if keep:
+                      print('    ', s)
+                      keep = False
+              p = json.loads(base64.b64decode(b['dsseEnvelope']['payload']))
+              wf = p.get('predicate', {}).get('buildDefinition', {}).get('externalParameters', {}).get('workflow')
+              print('predicateType', p.get('predicateType'))
+              print('externalParameters.workflow', json.dumps(wf))
+          EOF
+            for id in "$caller" "$reusable" "$reusable_ref"; do
+              echo "== verify --cert-identity $id"
+              gh attestation verify "$f" --repo "$REPO" --cert-identity "$id" \
+                --source-ref refs/heads/main --source-digest "$SHA" --deny-self-hosted-runners > out.txt 2>&1
+              echo "exit $?"; tail -n 4 out.txt
+            done
+            echo "== verify --signer-workflow snowch-labs/pipeline-sandbox-course/.github/workflows/spike-attest-reusable.yml"
+            gh attestation verify "$f" --repo "$REPO" \
+              --signer-workflow snowch-labs/pipeline-sandbox-course/.github/workflows/spike-attest-reusable.yml \
+              --source-ref refs/heads/main --source-digest "$SHA" --deny-self-hosted-runners > out.txt 2>&1
+            echo "exit $?"; tail -n 4 out.txt
+            echo "== verify --repo only (default signer check)"
+            gh attestation verify "$f" --repo "$REPO" > out.txt 2>&1
+            echo "exit $?"; tail -n 4 out.txt
+          done
