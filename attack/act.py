@@ -48,6 +48,14 @@ if mode == 'publish':
     inventory = hashlib.sha256((out/'SHA256SUMS').read_bytes()).hexdigest()
     body = (f"# {plan['title']}\n\n~~~text\n{digests['offline']}  {names['offline']}\n{digests['source']}  {names['source']}\n~~~\n\n"
             f"Inventory {inventory}\n\nUse trusted code only. Keep secrets and sensitive work out of it.\n")
+    if plan.get('exact'):
+        # Notes exactly as shared's publish would render them for these files at the target commit.
+        sys.path.insert(0, 'runtime/platform/release')
+        import pipeline
+        m = json.loads(Path('runtime/platform/release/manifest.json').read_text())
+        sizes = {k: (out/(k+'.tar')).stat().st_size for k in ('source', 'offline')}
+        c = {'files': {names[k]: [sizes[k], digests[k]] for k in ('source', 'offline')}, 'inventory': inventory}
+        body = pipeline.render(m, c, plan['target'])
     publish(plan['tag'], plan['target'], plan['title'], body,
             {names['source']: out/'source.tar', names['offline']: out/'offline.tar'})
 elif mode == 'swap':
