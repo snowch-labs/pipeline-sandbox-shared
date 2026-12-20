@@ -39,21 +39,26 @@ async function withPage(b, contextOptions, fn) {
 async function main() {
   for (const name of (process.env.BROWSERS || 'chromium,firefox,webkit').split(',')) {
     // 1. Offline archive: every request except loopback goes to a dead proxy.
-    let b = await browser(name, {proxy: {server: 'http://127.0.0.1:9'}});
+    // (Playwright sends loopback through the proxy too unless it is listed in bypass.)
+    let b = await browser(name, {proxy: {server: 'http://127.0.0.1:9', bypass: '127.0.0.1'}});
     out({browser: name, version: b.version(), test: 'archive boot from 127.0.0.1, no other network',
       ...await withPage(b, {}, async (page) => {
         const t = Date.now();
         await page.goto(`http://127.0.0.1:${PLAIN}/${FOLDER}/start.html`);
         await page.waitForFunction(() => window.__result, null, {timeout: 400000});
-        return {wall_ms: Date.now() - t, ...await page.evaluate(() => window.__result),
-          offPageCheck: await page.evaluate(() => fetch('https://example.com/').then(() => 'reachable', (e) => 'blocked: ' + e.message))};
+        const result = await page.evaluate(() => window.__result);
+        const other = await page.context().newPage();
+        const offLoopback = await other.goto('https://snowch-labs.github.io/', {timeout: 20000})
+          .then((r) => 'reachable ' + r.status(), (e) => 'blocked: ' + e.message.split('\n')[0]);
+        await other.close();
+        return {wall_ms: Date.now() - t, ...result, pagesHostFromSameBrowser: offLoopback};
       })});
     await b.close();
 
     // 2. A page on HTTPS Pages reaching 127.0.0.1, and 3. release assets.
     b = await browser(name);
     const variants = [{label: 'default', options: {}}];
-    if (name === 'chromium') variants.push({label: 'local-network-access granted', grant: ['local-network-access']});
+    variants.push({label: 'local-network-access granted', grant: ['local-network-access']});
     for (const v of variants) {
       out({browser: name, test: 'Pages page loading from 127.0.0.1 (' + v.label + ')',
         ...await withPage(b, v.options, async (page) => {
