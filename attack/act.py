@@ -68,5 +68,9 @@ elif mode == 'recreate':
     d = Path('attack/files')/plan['tag']
     publish(plan['tag'], plan['target'], (d/'title.txt').read_text().strip(), (d/'body.md').read_text(),
             {p.name: p for p in sorted(d.glob('*.tar'))})
+elif mode == 'body':
+    row = release(plan['tag'])
+    row = api('PATCH', f"releases/{row['id']}", dict(body=plan['body']))
+    print('BODY', plan['tag'], hashlib.sha256(row['body'].encode()).hexdigest(), len(row['body']))
 else:
     sys.exit('unknown mode')
