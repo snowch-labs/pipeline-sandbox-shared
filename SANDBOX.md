@@ -79,11 +79,22 @@ The certificate identity follows from the repository name:
    repository token (identity `release.yml@refs/heads/attack`), plus copies of
    released files under `attack/files/`. `attack-copy` holds main's
    release.yml with the plan job's `if` removed. Both run only by hand.
+   On 2026-12-20 `act.py` gained a `body` mode that replaces a release's
+   notes. The sandbox's session cannot edit releases through the API itself.
 9. Two commits on main, `4c86c4c` and its revert `06d26cb`, were a throwaway
    test of a run that dies after attesting and uploading: `4c86c4c` set
    `SANDBOX_DIE_AFTER_UPLOAD` in release.yml's publish step and made
    `pipeline.py publish` exit after the uploads. `06d26cb` restores both
-   files byte for byte.
+   files byte for byte. The second test repeated this with `293e91c` (die
+   only when `github.run_attempt` is 1, to test "Re-run failed jobs") and
+   its revert `09ebf54`.
+11. Second test only: commits `78204d8` (manifest rc.15) and `5584c19`
+   (manifest rc.16) were pushed with `[skip ci]`, so that no release run
+   started for them. The attack branch published rc.15 (no attestation) and
+   rc.16 (only an attestation with predicate type
+   `https://example.com/sandbox-not-provenance/v1`) at those commits, then
+   deleted both releases and tags. The genuine rc.15 and rc.16 were then
+   released from later commits.
 10. `manifest.json` names `snowch-labs/pipeline-sandbox-course` and asset
    names `pipeline-sandbox-course-source.tar` and
    `pipeline-sandbox-course-offline.tar`, and uses `notes/example.md` with
@@ -100,8 +111,11 @@ The certificate identity follows from the repository name:
 
 ## State left behind
 
-- Releases v0.1.0-rc.7 to rc.13 are synthetic test releases. rc.8 and rc.11
+- Releases v0.1.0-rc.7 to rc.16 are synthetic test releases. rc.8 and rc.11
   were deleted and published again by the attack branch with their original
-  files. The manifest is null.
+  files. rc.16's files carry two provenance attestations from release.yml
+  on main (attempt 1 and the re-run of failed jobs). rc.16's notes were
+  edited and restored byte for byte by the attack branch. The manifest is
+  null.
 - The attack branches stay for evidence. Delete them when they are no longer
   needed.
