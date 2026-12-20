@@ -25,7 +25,7 @@ async function check(entry, buffer) {
 export async function save(cacheName, base, files, {by, concurrency = 6, progress} = {}) {
   const started = now();
   const cache = await caches.open(cacheName);
-  const stats = {reused: 0, fetched: 0, refetchedBad: 0, decodedBytes: 0, encodedBytes: 0, errors: []};
+  const stats = {reused: 0, fetched: 0, refetchedBad: 0, decodedBytes: 0, encodedBytes: 0, errors: [], retries: []};
   let next = 0, done = 0;
   globalThis.__saveProgress = 0;
   async function one(entry) {
@@ -36,7 +36,19 @@ export async function save(cacheName, base, files, {by, concurrency = 6, progres
       stats.refetchedBad++;
     }
     const fresh = url + '?fresh=1';
-    const response = await fetch(fresh, {cache: 'no-store'});
+    let response;
+    // Pages sometimes answers 503 under load: retry a few times before giving up.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        response = await fetch(fresh, {cache: 'no-store'});
+        if (response.ok || response.status < 500 || attempt === 5) break;
+        stats.retries.push(entry.path + ' ' + response.status);
+      } catch (error) {
+        if (attempt === 5) throw error;
+        stats.retries.push(entry.path + ' ' + String(error.message || error).slice(0, 60));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+    }
     if (!response.ok) throw Error(entry.path + ' ' + response.status);
     const buffer = await response.arrayBuffer();
     if (!await check(entry, buffer)) throw Error('Verification failed ' + entry.path);
@@ -57,7 +69,8 @@ export async function save(cacheName, base, files, {by, concurrency = 6, progres
     }
   }
   await Promise.all(Array.from({length: concurrency}, lane));
-  return {...stats, files: files.length, ms: now() - started};
+  return {...stats, errorCount: stats.errors.length, errors: stats.errors.slice(0, 8),
+    retryCount: stats.retries.length, retries: stats.retries.slice(0, 8), files: files.length, ms: now() - started};
 }
 
 // Read every saved file back and check bytes and SHA-256 against the manifest.
