@@ -94,7 +94,11 @@ The certificate identity follows from the repository name:
    rc.16 (only an attestation with predicate type
    `https://example.com/sandbox-not-provenance/v1`) at those commits, then
    deleted both releases and tags. The genuine rc.15 and rc.16 were then
-   released from later commits.
+   released from later commits. Commit `9ddbe7f` (manifest rc.18) was
+   pushed the same way. The attack branch published rc.18 with the notes
+   exactly as shared would render them and no attestation, `cd1c033` let
+   the release run verify it, and the attack branch deleted it and its
+   tag.
 10. `manifest.json` names `snowch-labs/pipeline-sandbox-course` and asset
    names `pipeline-sandbox-course-source.tar` and
    `pipeline-sandbox-course-offline.tar`, and uses `notes/example.md` with
@@ -111,11 +115,13 @@ The certificate identity follows from the repository name:
 
 ## State left behind
 
-- Releases v0.1.0-rc.7 to rc.16 are synthetic test releases. rc.8 and rc.11
+- Releases v0.1.0-rc.7 to rc.17 are synthetic test releases. rc.8 and rc.11
   were deleted and published again by the attack branch with their original
   files. rc.16's files carry two provenance attestations from release.yml
   on main (attempt 1 and the re-run of failed jobs). rc.16's notes were
   edited and restored byte for byte by the attack branch. The manifest is
   null.
+- Branch-published rc.15, rc.16 and rc.18 releases and their tags were
+  deleted. The tags v0.1.0-rc.18 and above are free.
 - The attack branches stay for evidence. Delete them when they are no longer
   needed.
