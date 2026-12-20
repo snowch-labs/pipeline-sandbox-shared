@@ -1,0 +1,97 @@
+name: SPIKE warm GCC capture
+# SANDBOX ONLY. An experiment, not code under test. Builds runtime-linux at a
+# fixed commit, captures the snapshot twice on one runner, once normally and
+# once with CAPTURE_METHOD=warm-gcc, runs runtime-linux's browser checks on
+# both, then measures restore and the first builds on 127.0.0.1, with and
+# without a 100 Mbit/s 40 ms throttle. Results go to the job log only.
+# Nothing is uploaded, published or deployed.
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_linux_sha:
+        description: runtime-linux commit
+        required: true
+      reps:
+        description: repetitions per measurement
+        default: '5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-warm-gcc
+  cancel-in-progress: false
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+      - name: Machine
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)' ; free -g | head -2
+          google-chrome --version; node --version
+      - name: Fetch runtime-linux at the fixed commit
+        env:
+          SHA: ${{ inputs.runtime_linux_sha }}
+        run: |
+          set -euo pipefail
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/runtime-linux"
+          git -C "$RUNNER_TEMP/runtime-linux" fetch -q --depth 1 https://github.com/snowch-labs/runtime-linux "$SHA"
+          git -C "$RUNNER_TEMP/runtime-linux" checkout -q FETCH_HEAD
+          git -C "$RUNNER_TEMP/runtime-linux" log --oneline -1
+      - name: Install the locked browser driver
+        run: npm ci --prefix "$RUNNER_TEMP/runtime-linux/tools/capture" --ignore-scripts --no-audit --no-fund
+      - name: Assemble and rebuild the supplement
+        working-directory: ${{ runner.temp }}/runtime-linux
+        run: |
+          set -euo pipefail
+          python3 -B tools/base/assemble.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/cache" > "$RUNNER_TEMP/base.json"
+          rm -rf -- "$RUNNER_TEMP/cache" "$RUNNER_TEMP/base/release"
+          bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
+      - name: Capture normally and with the GCC warm-up
+        working-directory: ${{ runner.temp }}/runtime-linux
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v google-chrome)"
+          version=$(ls "$RUNNER_TEMP/base/site")
+          for method in normal warm-gcc; do
+            CAPTURE_METHOD=$method node tools/capture/capture.cjs "$RUNNER_TEMP/base/site/$version" \
+              "$RUNNER_TEMP/supplement/tools" "$RUNNER_TEMP/$method" > "$RUNNER_TEMP/$method.json"
+            node -e 'const r=require(process.argv[1]);console.log(JSON.stringify({method:r.method,digest:r.digest,captures:r.captures,reproducible:r.reproducible}))' "$RUNNER_TEMP/$method.json"
+          done
+      - name: runtime-linux browser checks on both
+        working-directory: ${{ runner.temp }}/runtime-linux
+        run: |
+          set -euo pipefail
+          export CHROMIUM="$(command -v google-chrome)"
+          for method in normal warm-gcc; do
+            echo "== $method"
+            node tools/capture/verify.cjs "$RUNNER_TEMP/$method" | cut -c1-600
+          done
+      - name: Measure
+        working-directory: ${{ runner.temp }}/runtime-linux/tools/capture
+        env:
+          REPS: ${{ inputs.reps }}
+        run: |
+          set -euo pipefail
+          cp "$GITHUB_WORKSPACE/spike/warm-gcc/measure.cjs" .
+          export CHROMIUM="$(command -v google-chrome)"
+          node measure.cjs "$RUNNER_TEMP/normal" "$RUNNER_TEMP/warm-gcc" | tee "$RUNNER_TEMP/results.log"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '## Warm GCC capture (spike)'
+            echo '```text'
+            grep '^## ' "$RUNNER_TEMP/results.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
