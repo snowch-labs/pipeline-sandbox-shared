@@ -37,7 +37,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
     make libtcc.a
     ./cc-static -o tcc tcc.o libtcc.a -lm -lpthread -ldl -s
     cmp tcc /tmp/tcc.before && echo "relinked tcc is the same compiler"
-    make -C lib ../libtcc1.a && sha256sum ../libtcc1.a'
+    make -C lib ../libtcc1.a && sha256sum libtcc1.a'
 echo "== GCC and musl objects in the static tools"
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD:/w" -w /w runtime-linux-supplement bash -euc '
