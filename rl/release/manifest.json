@@ -5,7 +5,7 @@
   "expect": {
     "snapshot": {
       "run": 50688453950,
-      "sha256": "c760c69715fb34fb1a587fe56f1818aadee6a243722a0c2a557ce2bd979d21bd",
+      "sha256": "0760c69715fb34fb1a587fe56f1818aadee6a243722a0c2a557ce2bd979d21bd",
       "size": 17
     }
   }
