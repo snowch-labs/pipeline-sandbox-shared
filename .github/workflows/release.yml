@@ -146,7 +146,6 @@ jobs:
       - name: Publish both files together and verify the public downloads
         run: python3 -B platform/release/pipeline.py publish
         env:
-          SANDBOX_DIE_AFTER_UPLOAD: ${{ github.run_attempt == 1 && 'true' || 'false' }}
           GH_TOKEN: ${{ github.token }}
           ACTION: ${{ needs.plan.outputs.action }}
           CANDIDATE: ${{ needs.build.outputs.candidate }}

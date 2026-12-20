@@ -913,8 +913,6 @@ def publish(env, read, root):
     for kind in ('source', 'offline'):
         path = root/'assets'/m['assets'][kind]
         delivery.upload_asset(rid, path, c['files'][path.name][0])
-    if os.environ.get('SANDBOX_DIE_AFTER_UPLOAD') == 'true':  # SANDBOX throwaway commit only
-        raise SystemExit('SANDBOX: simulated death after attesting and uploading, before publication')
     validate(state(read, rid), m, c, sha, body, draft=True)
     untouched(read, m)
 
