@@ -1,0 +1,27 @@
+name: SPIKE supplement rebuild from its tar and GCC runtime objects
+# SANDBOX ONLY. An experiment, not code under test. Uses a copy of
+# runtime-linux's tools/supplement (pull request #3) in spike/gcc-runtime/rl.
+# Rebuilds the supplement from supplement-source.tar by its README, and
+# relinks the static tools with a link map to list the GCC and musl objects
+# in them. Results go to the job log only. Nothing is uploaded or published.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-gcc-runtime
+  cancel-in-progress: false
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Rebuild from the tar, then list the GCC objects
+        run: bash spike/gcc-runtime/run.sh
