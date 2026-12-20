@@ -1,0 +1,108 @@
+name: SPIKE TinyCC on every lesson
+# SANDBOX ONLY. A feasibility test, not code under test. Rebuilds the pinned
+# TinyCC and session helper (runtime-linux tools/supplement), captures the
+# snapshot (runtime-linux tools/capture), then boots the guest in headless
+# Chrome on 127.0.0.1 and builds every C Foundry lesson program with GCC and
+# with TinyCC. Results go to the job log only. Nothing is uploaded, published
+# or deployed, and no binary leaves the runner.
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: lessons,starts
+        default: lessons,starts
+      reps:
+        description: repetitions per measurement
+        default: '5'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-tcc-every-lesson
+  cancel-in-progress: false
+
+env:
+  RUNTIME_LINUX_SHA: 541918a4f606d5bd054799c8bed46b5e692ababc
+  C_FOUNDRY_SHA: 0edb78f560cdc69f373c619eda5aabd2302ee7f5
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+      - name: Machine
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)' ; free -g | head -2
+          google-chrome --version; node --version
+      - name: Fetch the code under test at fixed commits
+        run: |
+          set -euo pipefail
+          for pair in "runtime-linux $RUNTIME_LINUX_SHA" "c-foundry $C_FOUNDRY_SHA"; do
+            set -- $pair
+            git init -q "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "https://github.com/snowch-labs/$1" "$2"
+            git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+            git -C "$RUNNER_TEMP/$1" log --oneline -1
+          done
+      - name: Install the locked browser driver
+        run: npm ci --prefix "$RUNNER_TEMP/runtime-linux/tools/capture" --ignore-scripts --no-audit --no-fund
+      - name: Assemble, rebuild the supplement, capture (runtime-linux tools, unchanged)
+        working-directory: ${{ runner.temp }}/runtime-linux
+        run: |
+          set -euo pipefail
+          python3 -B tools/base/assemble.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/cache" > "$RUNNER_TEMP/base.json"
+          rm -rf -- "$RUNNER_TEMP/cache" "$RUNNER_TEMP/base/release"
+          bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
+          export CHROMIUM="$(command -v google-chrome)"
+          version=$(ls "$RUNNER_TEMP/base/site")
+          node tools/capture/capture.cjs "$RUNNER_TEMP/base/site/$version" \
+            "$RUNNER_TEMP/supplement/tools" "$RUNNER_TEMP/runtime" > "$RUNNER_TEMP/capture.json"
+          head -c 3000 "$RUNNER_TEMP/capture.json"; echo
+      - name: TinyCC headers and runtime library sources (sizes, licence lines)
+        working-directory: ${{ runner.temp }}/supplement/tools/src
+        run: |
+          set -euo pipefail
+          ls -l include lib
+          wc -c include/*.h | tail -1
+          for f in include/*.h lib/libtcc1.c lib/va_list.c lib/alloca86_64.S; do
+            [ -f "$f" ] || continue
+            echo "== $f $(wc -c < "$f") bytes $(sha256sum "$f" | cut -c1-16)"
+            grep -m3 -n -iE 'copyright|license|licence|GNU|public domain' "$f" || echo '(no licence line)'
+          done
+          head -20 COPYING; grep -n -i -B2 -A8 'include\|libtcc1\|RELICENSING' debian/copyright | head -80
+          ls RELICENSING 2>/dev/null && head -40 RELICENSING || true
+          grep -n 'TCC_PREDEFS\|tccdefs' configure Makefile | head -20
+          grep -n 'CONFIG_TCC_PREDEFS\|tccdefs' config.h config.mak 2>/dev/null || true
+      - name: Lesson programs (C Foundry tests' extraction) and generated programs
+        run: |
+          set -euo pipefail
+          python3 -B spike/tcc-every-lesson/extract.py "$RUNNER_TEMP/c-foundry" "$RUNNER_TEMP/programs.json"
+          python3 -B spike/tcc-every-lesson/gen.py "$RUNNER_TEMP/big.json"
+      - name: Measure in the guest
+        working-directory: ${{ runner.temp }}/runtime-linux/tools/capture
+        env:
+          PARTS: ${{ inputs.parts }}
+          REPS: ${{ inputs.reps }}
+        run: |
+          set -euo pipefail
+          cp "$GITHUB_WORKSPACE/spike/tcc-every-lesson/harness.cjs" .
+          export CHROMIUM="$(command -v google-chrome)"
+          node harness.cjs "$RUNNER_TEMP/runtime" "$RUNNER_TEMP/programs.json" "$RUNNER_TEMP/big.json" \
+            "$RUNNER_TEMP/supplement/tools/src" | tee "$RUNNER_TEMP/results.log"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '## TinyCC on every lesson (spike)'
+            echo '```text'
+            grep '^## ' "$RUNNER_TEMP/results.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
