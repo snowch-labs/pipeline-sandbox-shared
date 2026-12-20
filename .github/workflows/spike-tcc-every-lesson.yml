@@ -14,6 +14,9 @@ on:
       reps:
         description: repetitions per measurement
         default: '5'
+      variant:
+        description: one-line (snapshot as runtime-linux PR 3 captures it) or headers (capture with spike/tcc-every-lesson/headers.patch)
+        default: one-line
 
 permissions:
   contents: read
@@ -52,6 +55,12 @@ jobs:
             git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
             git -C "$RUNNER_TEMP/$1" log --oneline -1
           done
+      - name: Apply headers.patch to the runner's copy only (variant headers)
+        if: inputs.variant == 'headers'
+        working-directory: ${{ runner.temp }}/runtime-linux
+        run: |
+          patch -p1 --no-backup-if-mismatch < "$GITHUB_WORKSPACE/spike/tcc-every-lesson/headers.patch"
+          git diff --stat
       - name: Install the locked browser driver
         run: npm ci --prefix "$RUNNER_TEMP/runtime-linux/tools/capture" --ignore-scripts --no-audit --no-fund
       - name: Assemble, rebuild the supplement, capture (runtime-linux tools, unchanged)
@@ -66,6 +75,13 @@ jobs:
           node tools/capture/capture.cjs "$RUNNER_TEMP/base/site/$version" \
             "$RUNNER_TEMP/supplement/tools" "$RUNNER_TEMP/runtime" > "$RUNNER_TEMP/capture.json"
           head -c 3000 "$RUNNER_TEMP/capture.json"; echo
+          (cd "$RUNNER_TEMP/supplement/tools" && sha256sum src/include/*.h && wc -c src/include/*.h)
+      - name: Existing browser checks on the captured tree (variant headers)
+        if: inputs.variant == 'headers'
+        working-directory: ${{ runner.temp }}/runtime-linux
+        run: |
+          export CHROMIUM="$(command -v google-chrome)"
+          node tools/capture/verify.cjs "$RUNNER_TEMP/runtime" | cut -c1-1500
       - name: TinyCC headers and runtime library sources (sizes, licence lines)
         continue-on-error: true
         working-directory: ${{ runner.temp }}/supplement/tools/src
@@ -92,6 +108,7 @@ jobs:
         env:
           PARTS: ${{ inputs.parts }}
           REPS: ${{ inputs.reps }}
+          TCC_SNAPSHOT: ${{ inputs.variant == 'headers' && '1' || '0' }}
         run: |
           set -euo pipefail
           cp "$GITHUB_WORKSPACE/spike/tcc-every-lesson/harness.cjs" .
@@ -102,7 +119,7 @@ jobs:
         if: always()
         run: |
           {
-            echo '## TinyCC on every lesson (spike)'
+            echo "## TinyCC on every lesson (spike, variant ${{ inputs.variant }})"
             echo '```text'
             grep '^## ' "$RUNNER_TEMP/results.log" || true
             echo '```'

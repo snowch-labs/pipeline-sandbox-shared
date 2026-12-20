@@ -31,7 +31,13 @@ const TINY_ONE = '/tmp/tiny/tcc -B/tmp/tiny -Wall -nostdlib -nostdinc -I/tmp/tin
 const TINY_FULL = '/tmp/tiny/tcc -B/tmp/tccfull -Wall -nostdlib -nostdinc -I/tmp/tccfull/include ' +
   '-I/usr/include/x86_64-linux-gnu -I/usr/include ' +
   LIB + '/crt1.o ' + LIB + '/crti.o main.c -o next -lc ' + LIB + '/crtn.o';
-const COMPILERS = {gcc: GCC, tcc: TINY_FULL, tcc1line: TINY_ONE};
+// TCC_SNAPSHOT=1: the snapshot was captured with headers.patch, so its own
+// TinyCC command already has TinyCC's headers and the glibc include paths.
+const SNAP = process.env.TCC_SNAPSHOT === '1';
+const TINY_SNAP = '/tmp/tiny/tcc -B/tmp/tiny -Wall -nostdlib -nostdinc -I/tmp/tiny/include ' +
+  '-I/usr/include/x86_64-linux-gnu -I/usr/include ' +
+  LIB + '/crt1.o ' + LIB + '/crti.o main.c -o next -lc ' + LIB + '/crtn.o';
+const COMPILERS = SNAP ? {gcc: GCC, tcc: TINY_SNAP} : {gcc: GCC, tcc: TINY_FULL, tcc1line: TINY_ONE};
 
 // The course runner's compile step, with an in-guest clock around the compiler.
 function compileScript(id, cc) {
@@ -174,7 +180,7 @@ async function lessons(origin, folder, tccsrc, programs, big) {
   if (have) await installTcc(s, tccsrc);
   const t = await s.prepare();
   emit({part: 'lessons-prepare', ms: t});
-  const compilers = have ? ['gcc', 'tcc', 'tcc1line'] : ['gcc'];
+  const compilers = have ? Object.keys(COMPILERS) : ['gcc'];
   // Configuration probes.
   if (have) {
     const probes = {
@@ -182,7 +188,7 @@ async function lessons(origin, folder, tccsrc, programs, big) {
       config_default: '/tmp/tiny/tcc -vv',
       version: '/tmp/tiny/tcc -v',
       macros: 'echo | /tmp/tiny/tcc -B/tmp/tccfull -nostdinc -I/tmp/tccfull/include -dM -E - | sort | grep -E "__GNUC__|__STDC_VERSION__|__TINYC__|__x86_64__|__SIZE_TYPE__|__CHAR_UNSIGNED__|__STDC__ |__OPTIMIZE__|__linux__|__LP64__|__GNUC_MINOR__"',
-      tccdefs_compiled_in: 'grep -c __SIZEOF_POINTER__ /tmp/tiny/tcc; ls /tmp/tiny /tmp/tiny/include',
+      tccdefs_compiled_in: 'grep -c __SIZEOF_POINTER__ /tmp/tiny/tcc; ls -l /tmp/tiny /tmp/tiny/include; ls -A /mnt/host',
       glibc_headers: 'ls /usr/include/stdio.h /usr/include/limits.h /usr/include/x86_64-linux-gnu/bits/libc-header-start.h /usr/lib/gcc/x86_64-linux-gnu/12/include/stdbool.h 2>&1; ls /usr/lib/x86_64-linux-gnu/crt1.o /usr/lib/x86_64-linux-gnu/libc.so /usr/lib/x86_64-linux-gnu/libc_nonshared.a 2>&1; cat /usr/lib/x86_64-linux-gnu/libc.so | tail -2; dpkg -S /usr/include/stdio.h 2>&1 | head -2',
       gcc_version: 'gcc --version | head -1; ldd --version | head -1; uname -m',
     };
@@ -283,7 +289,7 @@ const HELLO = '#include <stdio.h>\n\nint main(void) {\n    printf("Hello, C!\\n"
 
 // Start-up trials, each in a fresh browser.
 async function starts(origin, folder, tccsrc, snapshot) {
-  const kinds = ['cold', ...(snapshot ? ['restore-gcc-demand', 'restore-gcc-packs', 'restore-tcc-full', 'restore-tcc-1line'] : [])];
+  const kinds = ['cold', ...(snapshot ? ['restore-gcc-demand', 'restore-gcc-packs', 'restore-tcc-full', ...(SNAP ? [] : ['restore-tcc-1line'])] : [])];
   const results = {};
   for (const network of ['loopback', 'limited']) {
     for (let i = 0; i < REPS; i++) {
@@ -292,8 +298,8 @@ async function starts(origin, folder, tccsrc, snapshot) {
         const row = {part: 'start', kind, network, trial: i, restored: s.boot.restored, ready_ms: r1(s.boot.ready_ms)};
         try {
           if (kind === 'cold' || kind === 'restore-gcc-packs') row.prepare_ms = r1(await s.prepare());
-          if (kind === 'restore-tcc-full') await installTcc(s, tccsrc);
-          const cc = kind.startsWith('restore-tcc-full') ? TINY_FULL : kind === 'restore-tcc-1line' ? TINY_ONE : GCC;
+          if (kind === 'restore-tcc-full' && !SNAP) await installTcc(s, tccsrc);
+          const cc = kind.startsWith('restore-tcc-full') ? (SNAP ? TINY_SNAP : TINY_FULL) : kind === 'restore-tcc-1line' ? TINY_ONE : GCC;
           const src = kind === 'restore-tcc-1line' ? '#include <stdio.h>\n\nint main(void)\n{\n    puts("North");\n    return 0;\n}\n' : HELLO;
           row.compiles = [];
           for (let k = 0; k < 4; k++) {

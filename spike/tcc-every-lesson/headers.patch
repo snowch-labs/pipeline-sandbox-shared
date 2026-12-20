@@ -1,0 +1,92 @@
+diff -ru a/runtime/runtime.mjs b/runtime/runtime.mjs
+--- a/runtime/runtime.mjs	2026-12-20 22:00:43.436877477 +0000
++++ b/runtime/runtime.mjs	2026-12-20 22:00:43.465662308 +0000
+@@ -24,14 +24,14 @@
+ // The folder this module was served from. The loader binds the snapshot to it.
+ export const root = new URL('.', import.meta.url).href;
+ 
+-// How to call the TinyCC that the snapshot carries. It has no headers or
+-// startup files of its own. It uses the guest's glibc startup files and libc,
+-// and a one-line stdio.h that declares puts only. Append the output and input
+-// options, then `libraries`.
++// How to call the TinyCC that the snapshot carries. It has its own small
++// headers (stddef.h, stdarg.h, stdbool.h, float.h and a few more) and no
++// startup files or runtime library. It uses the guest's glibc headers,
++// startup files and libc. Append the output and input options, then `libraries`.
+ const lib = '/usr/lib/x86_64-linux-gnu';
+ export const tinycc = Object.freeze({
+   command: '/tmp/tiny/tcc -B/tmp/tiny -Wall -nostdlib -nostdinc -I/tmp/tiny/include ' +
+-    lib + '/crt1.o ' + lib + '/crti.o',
++    '-I/usr/include/x86_64-linux-gnu -I/usr/include ' + lib + '/crt1.o ' + lib + '/crti.o',
+   libraries: ' -lc ' + lib + '/crtn.o',
+ });
+ 
+diff -ru a/tools/capture/capture.mjs b/tools/capture/capture.mjs
+--- a/tools/capture/capture.mjs	2026-12-20 22:00:43.428934065 +0000
++++ b/tools/capture/capture.mjs	2026-12-20 22:00:43.465552759 +0000
+@@ -11,7 +11,8 @@
+ // helper and pin come in as arguments; the helper is never fetched; the
+ // TinyCC check is part of the capture; nothing from a course is loaded.
+ 
+-const PROGRAM = '#include <stdio.h>\nint main(void){puts("preparation");return 0;}\n';
++const PROGRAM = '#include <stdio.h>\n#include <stdbool.h>\n#include <limits.h>\n' +
++  'int main(void){bool b=true;printf("%d %u %.1f\\n",b,UINT_MAX,2.5);return 0;}\n';
+ 
+ // Copy TinyCC and its header from the host folder into /tmp/tiny.
+ async function install(vm, tool) {
+@@ -60,12 +61,14 @@
+     await guest.ready;
+     await install(vm, tool);
+     // A disposable compile. It is not run. The trace must show the guest's
+-    // glibc and startup files, the one-line header and no TinyCC runtime archive.
++    // glibc headers, startup files and libc, TinyCC's own stdbool.h and no
++    // TinyCC runtime archive.
+     const r = await guest.run(tinycc.command + ' -vv -o /tmp/check -' + tinycc.libraries +
+       ' && rm /tmp/check', PROGRAM);
+     const trace = r.out + r.err;
+     if (r.status || r.expired || /libtcc1/.test(trace) || !trace.includes('libc.so.6') ||
+-        !trace.includes('/tmp/tiny/include/stdio.h') || !trace.includes('crtn.o'))
++        !trace.includes('/usr/include/stdio.h') ||
++        !trace.includes('/tmp/tiny/include/stdbool.h') || !trace.includes('crtn.o'))
+       throw Error('TinyCC check failed: ' + JSON.stringify(r));
+     // Stage the session helper. restore runs it after every restore.
+     await vm.create_file('/session', program);
+diff -ru a/tools/capture/stage.cjs b/tools/capture/stage.cjs
+--- a/tools/capture/stage.cjs	2026-12-20 22:00:43.421093783 +0000
++++ b/tools/capture/stage.cjs	2026-12-20 22:00:43.465368583 +0000
+@@ -201,18 +201,21 @@
+ }
+ 
+ // The rebuilt session helper and TinyCC from tools/supplement/build.sh, checked
+-// against their pins. TinyCC goes in with a one-line stdio.h that declares puts.
++// against their pins. TinyCC goes in with its own small headers (include/*.h of
++// its source). The guest's glibc headers in /usr/include supply the rest.
+ function toolchain(supplement) {
+   const pin = pins();
+   const helper = fs.readFileSync(path.join(supplement, 'session'));
+   assert.equal(sha(helper), pin.get('session'), 'Session helper differs from its pin');
+   const tcc = fs.readFileSync(path.join(supplement, 'src/tcc'));
+   assert.equal(sha(tcc), pin.get('src/tcc'), 'TinyCC differs from its pin');
++  const include = path.join(supplement, 'src/include');
++  const headers = fs.readdirSync(include).filter((name) => name.endsWith('.h')).sort();
+   return {
+     helper,
+     tool: [
+       ['tcc', tcc.toString('base64')],
+-      ['stdio.h', Buffer.from('extern int puts(const char *);\n').toString('base64')],
++      ...headers.map((name) => [name, fs.readFileSync(path.join(include, name)).toString('base64')]),
+     ],
+   };
+ }
+diff -ru a/tools/capture/verify.cjs b/tools/capture/verify.cjs
+--- a/tools/capture/verify.cjs	2026-12-20 22:00:43.444265681 +0000
++++ b/tools/capture/verify.cjs	2026-12-20 22:00:43.465698859 +0000
+@@ -51,7 +51,7 @@
+     result.nproc = (await guest.run('nproc')).out.trim();
+     if (restored) {
+       // What the snapshot carries beyond the base guest.
+-      const carried = await guest.run('cd / && sha256sum tmp/session tmp/tiny/tcc tmp/tiny/include/stdio.h && ls -A /mnt/host');
++      const carried = await guest.run('cd / && sha256sum tmp/session tmp/tiny/tcc tmp/tiny/include/stdbool.h && ls -A /mnt/host');
+       result.carried = carried.out;
+       const tiny = await guest.run(runtime.tinycc.command + ' -o /tmp/tiny-hello -' +
+         runtime.tinycc.libraries + ' && /tmp/tiny-hello',
