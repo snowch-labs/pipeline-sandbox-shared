@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      COMMIT: 39a0ddcdc49bf87b6d1df266e32985da24c47b50
+      COMMIT: 516611158c67cad6349f667ddebf3f55aed0aed0
       RUN: '50736230891'
       ART: '17410452511'
       SHA256: cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5
