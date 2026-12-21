@@ -1,14 +1,16 @@
-name: SPIKE supplement rebuild from its tar and GCC runtime objects
-# SANDBOX ONLY. An experiment, not code under test. Uses a copy of
-# runtime-linux's tools/supplement (pull request #3) in spike/gcc-runtime/rl.
-# Rebuilds the supplement from supplement-source.tar by its README, and
-# relinks the static tools with a link map to list the GCC and musl objects
-# in them. Results go to the job log only. Nothing is uploaded or published.
+name: SPIKE release build dry run on the reviewed capture
+# SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux's
+# pull request #5 branch at a pinned commit, downloads that repository's
+# reviewed capture artifact (public), and runs the release build job's steps
+# on it: the pipeline's snapshot checks, the base assembly, the supplement
+# rebuild, carry.cjs and make.py, then the pipeline's examine. Results go to
+# the job log only. Nothing is uploaded or published.
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: spike-gcc-runtime
@@ -17,11 +19,79 @@ concurrency:
 jobs:
   spike:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
+    env:
+      COMMIT: d5ea23f0bc86a2dd2de1b26492236ce6ab315fc4
+      RUN: '50736230891'
+      ART: '17410452511'
+      SHA256: cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5
+      SIZE: '25346888'
+      VERSION: v0.2.0-rc.1
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          repository: snowch-labs/runtime-linux
+          ref: ${{ env.COMMIT }}
           fetch-depth: 1
           persist-credentials: false
-      - name: Rebuild from the tar, then list the GCC objects
-        run: bash spike/gcc-runtime/run.sh
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+      - name: Download the reviewed artifact and run the pipeline's checks on it
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          gh api "repos/snowch-labs/runtime-linux/actions/artifacts/$ART/zip" > "$RUNNER_TEMP/snapshot.zip"
+          gh api "repos/snowch-labs/runtime-linux/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
+          python3 -B - <<'EOF'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/release')
+          import pipeline
+          t = Path(os.environ['RUNNER_TEMP'])
+          snap = {'run': int(os.environ['RUN']), 'sha256': os.environ['SHA256'], 'size': int(os.environ['SIZE'])}
+          dest = pipeline.unpack(t/'snapshot.zip', t/'snapshot')
+          run = json.loads((t/'run.json').read_text())
+          print('descriptor', json.dumps(pipeline.snapshot(dest, snap, run, root=pipeline.ROOT)))
+          report = json.loads((dest/'capture.json').read_text())
+          d = report['digest']
+          print('run', json.dumps(d['run']))
+          print('scan clean', report['scan']['clean'])
+          print('source', json.dumps(d['source']))
+          print('sources', json.dumps(d['sources'], indent=1))
+          for name in ('README.md', 'tools/release/make.py', 'release/site.json', 'tools/capture/README.md'):
+              print('affects', name, pipeline.affects(name))
+          EOF
+      - name: Assemble the base tree and base source
+        run: |
+          set -euo pipefail
+          python3 -B tools/base/assemble.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/cache" > "$RUNNER_TEMP/base.json"
+          rm -rf -- "$RUNNER_TEMP/cache"
+          test "$(ls "$RUNNER_TEMP/base/site")" = "$VERSION"
+      - name: Rebuild the supplement offline and compare it with its pins
+        run: bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
+      - name: Carry the reviewed snapshot into the tree
+        run: |
+          node tools/capture/carry.cjs "$RUNNER_TEMP/base/site/$VERSION" "$RUNNER_TEMP/snapshot" \
+            "$RUNNER_TEMP/sealed" "$SHA256"
+      - name: Make the release files and examine them
+        run: |
+          set -euo pipefail
+          python3 -B tools/release/make.py "$RUNNER_TEMP/sealed/runtime-linux/$VERSION" "$RUNNER_TEMP/supplement" \
+            "$RUNNER_TEMP/base/release/complete-corresponding-source.tar.gz" "$VERSION" "$COMMIT" \
+            "$SHA256" "$SIZE" "$RUNNER_TEMP/out"
+          python3 -B - <<'EOF'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/release')
+          import pipeline
+          out = Path(os.environ['RUNNER_TEMP'])/'out'
+          m = {'version': os.environ['VERSION'], 'expect': {'snapshot': {'run': int(os.environ['RUN']),
+               'sha256': os.environ['SHA256'], 'size': int(os.environ['SIZE'])}}}
+          built = pipeline.examine(out, m, os.environ['COMMIT'])
+          for name, (size, sha) in sorted(built.items()):
+              print(f'{size:>12,} {sha} {name}')
+          EOF
+          ls -la "$RUNNER_TEMP/out/release" "$RUNNER_TEMP/out/sources"
+          find "$RUNNER_TEMP/out/site" -type f | wc -l
