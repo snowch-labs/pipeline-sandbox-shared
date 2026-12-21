@@ -35,8 +35,8 @@ COMMIT = os.environ['COMMIT']
 read = (lambda p: pipeline.api(p))
 
 
-def say(*a):
-    print(*a, flush=True)
+def say(*a, **kw):
+    print(*a, flush=True, **kw)
 
 
 def plan():
