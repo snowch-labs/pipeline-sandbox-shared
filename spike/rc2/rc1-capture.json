@@ -1,0 +1,249 @@
+{
+ "version": "v0.2.0-rc.1",
+ "method": "warm-gcc",
+ "overlay": {
+  "restored_blocks": 140,
+  "disks": {
+   "count": 934,
+   "sha256": "20ba61bb7bff916f61583bb45565711d731f3f44cb5596bfb36b2d2ddda580b6"
+  },
+  "modules": {
+   "loader.mjs": "c6199cfc6de4b94d5645f86a80f1e9a79d86fde098389ee5fd5058c4604c08db",
+   "runtime.mjs": "cb4f5b49b5e444df21f6ae69158f88646a4333cd72ec9a1b802208cb96d3d8b8",
+   "session.mjs": "e13c0c07d52cf5eb8474959c2406b8a615dfac2cf7657999e863808ed6e7e315",
+   "ping.mjs": "866cfe77807244b561da79921e323ce0c61e42a1765cc89e9e5beb066730ab7c",
+   "guest.mjs": "8d5883bda38609481cd9acad6dc9cb55e5a6dc8e09facc90c7e677fd9eea1742"
+  },
+  "SHA256SUMS": "a3346949ee924baa1a1f7b612b5288e286d8b698a92e17bb45bdcab9e602809a"
+ },
+ "captures": [
+  {
+   "ms": 17259,
+   "browser": "158.0.8127.88",
+   "raw": 26283143,
+   "gzip": 25346888,
+   "raw_sha256": "f2e43c61ec5782a98fc9b3a8b4083eeef35b566977ef0d20167e5820012a02e5",
+   "gzip_sha256": "cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5"
+  },
+  {
+   "ms": 18189,
+   "browser": "158.0.8127.88",
+   "raw": 26310758,
+   "gzip": 25376827,
+   "raw_sha256": "031c261ab63108b2574817361b4b280d6e6d2c54c8684910d11e71052d5e1b9d",
+   "gzip_sha256": "dde2821ab5e0618639638ec1fff6aa057db2fe139a8cddbca510a25091745188"
+  }
+ ],
+ "reproducible": {
+  "same": false,
+  "lengths": [
+   26283143,
+   26310758
+  ],
+  "header_fields_differing": {
+   "info_bytes": [
+    8317,
+    8337
+   ],
+   "packed_bytes": [
+    68550656,
+    68542464
+   ],
+   "info_crc": [
+    947803113,
+    2820285179
+   ]
+  },
+  "state_values": 1143,
+  "state_values_differing": 44,
+  "state_examples": [
+   "/37",
+   "/38",
+   "/45/9/0/0/8",
+   "/45/9/0/0/9",
+   "/45/9/0/0/10",
+   "/45/9/0/1/8",
+   "/45/9/0/1/9",
+   "/45/9/0/1/10"
+  ],
+  "buffer_lengths_differing": [
+   69
+  ],
+  "after_info_bytes": [
+   26274794,
+   26302389
+  ],
+  "after_info_same": false
+ },
+ "stage": {
+  "hosted": "https://snowch-labs.github.io/runtime-linux/v0.2.0-rc.1/",
+  "descriptor": {
+   "machine": "v64-c-dev-q35-256-uart2-v1:a098219a341581c023bb558e159bd5e1d1c7fac0d060a1e8b7b526adadb7ff50:c6199cfc6de4b94d5645f86a80f1e9a79d86fde098389ee5fd5058c4604c08db",
+   "bytes": 25346888,
+   "raw": 26283143,
+   "sha256": "cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5",
+   "helper": "891e7740366a7127d85744a5bf4fcbbb9d15d0db637e841e39b6dd6e24b2b0d9",
+   "encoding": "gzip",
+   "staged": true,
+   "parallel": true,
+   "ping": true
+  },
+  "disks": {
+   "count": 934,
+   "sha256": "20ba61bb7bff916f61583bb45565711d731f3f44cb5596bfb36b2d2ddda580b6"
+  },
+  "SHA256SUMS": "b0f2f48579cb3aab544a6fa95329e740a26c19548700b02cd5da92ff2c63c66c"
+ },
+ "scan": {
+  "bytes": 26283143,
+  "sha256": "f2e43c61ec5782a98fc9b3a8b4083eeef35b566977ef0d20167e5820012a02e5",
+  "records": 140,
+  "expanded_bytes": 69315660,
+  "strings_checked": 16,
+  "found": [],
+  "markers_found": [],
+  "urls": {
+   "hosts": [
+    "ata.wiki.kernel.org",
+    "cwe.mitre.org",
+    "gcc.gnu.org",
+    "gnu.org",
+    "kernel.org",
+    "lwn.net",
+    "sourceware.org",
+    "translationproject.org",
+    "wiki.xiph.org",
+    "www.css",
+    "www.debian.org",
+    "www.gnu.org",
+    "www.kernel.org",
+    "www.language"
+   ],
+   "fragments": [
+    "UA-Compatible",
+    "ator",
+    "www-",
+    "www.",
+    "www.C"
+   ],
+   "known": [
+    "translationproject.org",
+    "www.language"
+   ],
+   "unexpected": [],
+   "context": {}
+  },
+  "clean": true,
+  "second_capture_marker_found_before_removal": true
+ },
+ "tree": {
+  "files": 1204,
+  "bytes": 316291891
+ },
+ "digest": {
+  "artifact": "snapshot",
+  "method": "warm-gcc",
+  "prepared.gz": {
+   "bytes": 25346888,
+   "sha256": "cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5"
+  },
+  "expanded": {
+   "bytes": 26283143,
+   "sha256": "f2e43c61ec5782a98fc9b3a8b4083eeef35b566977ef0d20167e5820012a02e5"
+  },
+  "tree": {
+   "files": 1204,
+   "bytes": 316291891,
+   "SHA256SUMS": "b0f2f48579cb3aab544a6fa95329e740a26c19548700b02cd5da92ff2c63c66c"
+  },
+  "base": {
+   "SHA256SUMS": "19b272369c2948ad7ba8de502e7c7311c4e989d334996b430d075a8d84ee7062"
+  },
+  "overlay": {
+   "SHA256SUMS": "a3346949ee924baa1a1f7b612b5288e286d8b698a92e17bb45bdcab9e602809a"
+  },
+  "source": {
+   "commit": "bcbc813b28a49435490272eccae752aa45f8cc4d",
+   "clean": true,
+   "objects": {
+    "runtime": "cf6796b2bb59de303a2a149e6f64e2803b954a74",
+    "tools/base": "e15bc105ce4fbc5af3d9c2b60518c22c1fd194de",
+    "tools/capture": "0839b739c0625dfc0ba7f5fd52f396f3b7029eae",
+    "tools/supplement": "e7d683d43378bb741725aa5d59c7959e0c55282f",
+    "release/site.json": "34df25ab6b134f9e5856b2e6ca76973c4326a344",
+    ".github/workflows/capture.yml": "98c0d611267796d060e3bb500002ab7406a733cc"
+   }
+  },
+  "sources": {
+   "supplement": {
+    "artifact": "supplement-source",
+    "file": "supplement-source.tar",
+    "bytes": 1925120,
+    "sha256": "4809c7701eeba802940b56fb32c64a71f289663b6cef13c675ecfa973dafd2d3",
+    "readme": "supplement-README.md",
+    "url": "https://github.com/snowch-labs/runtime-linux/actions/runs/50736230891/artifacts/17410408870"
+   },
+   "base": {
+    "name": "complete-corresponding-source.tar",
+    "url": "https://github.com/snowch-labs/course-and-lab-shared/releases/download/v0.1.0-rc.4/complete-corresponding-source.tar",
+    "bytes": 816824320,
+    "sha256": "9979ae93bf509671d94be769a554af8a1d70cc9c28f0adfc15f3e3780a6a7e08",
+    "release": "https://github.com/snowch-labs/course-and-lab-shared/releases/tag/v0.1.0-rc.4"
+   },
+   "base_release_file": {
+    "name": "complete-corresponding-source.tar.gz",
+    "bytes": 790303732,
+    "sha256": "ad14eda8be42ba91b8c35626e9b8aba6dd160884ef2262201fd6e680023a7613"
+   },
+   "repository": {
+    "commit": "bcbc813b28a49435490272eccae752aa45f8cc4d",
+    "tree": "https://github.com/snowch-labs/runtime-linux/tree/bcbc813b28a49435490272eccae752aa45f8cc4d",
+    "archive": "https://github.com/snowch-labs/runtime-linux/archive/bcbc813b28a49435490272eccae752aa45f8cc4d.tar.gz"
+   },
+   "notices": {
+    "page": "https://snowch-labs.github.io/course-and-lab-shared/linux/site/index.html",
+    "release": "https://github.com/snowch-labs/course-and-lab-shared/releases/tag/v0.1.0-rc.4"
+   },
+   "licences": {
+    "page": "https://snowch-labs.github.io/course-and-lab-shared/linux/site/terms.html",
+    "bundle": {
+     "name": "complete-offline-release.tar",
+     "url": "https://github.com/snowch-labs/course-and-lab-shared/releases/download/v0.1.0-rc.4/complete-offline-release.tar",
+     "bytes": 1106135040,
+     "sha256": "0423afb6242fbd0dab8db1ab16158f88d0217785a92cb5745a1cb0ad234e3dca",
+     "members": [
+      "site/index.html",
+      "site/terms.html",
+      "site/licences/"
+     ]
+    }
+   }
+  },
+  "run": {
+   "repository": "snowch-labs/runtime-linux",
+   "id": 50736230891,
+   "attempt": 1,
+   "workflow": "snowch-labs/runtime-linux/.github/workflows/capture.yml@refs/heads/main",
+   "event": "push",
+   "url": "https://github.com/snowch-labs/runtime-linux/actions/runs/50736230891",
+   "retention_days": 89,
+   "source_retention_days": 90
+  },
+  "tools": {
+   "browser": "158.0.8127.88",
+   "node": "v24.22.3",
+   "playwright": "1.66.0"
+  },
+  "supplement": {
+   "session": "891e7740366a7127d85744a5bf4fcbbb9d15d0db637e841e39b6dd6e24b2b0d9",
+   "src/tcc": "6df1f92c4c2dfd930b8ab79b2d0096629c4fbdd8f894fe77a1d08b48a96232e0",
+   "src/libtcc1.a": "87a93ebdeddcf281ed5eb14a36be1669209cb03f475dbeb5bc46d022688a8d32"
+  },
+  "second_capture": {
+   "bytes": 25376827,
+   "sha256": "dde2821ab5e0618639638ec1fff6aa057db2fe139a8cddbca510a25091745188",
+   "same": false,
+   "kept": false
+  }
+ }
+}

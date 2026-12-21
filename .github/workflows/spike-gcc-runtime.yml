@@ -1,18 +1,23 @@
-name: SPIKE release dry run of runtime-linux's release pull request head
-# SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux's
-# release branch at a pinned commit and runs, with its real manifest, the
-# release workflow's read-only steps: the state check, the plan's lookups
-# against the live API, the artifact command (download and report checks),
-# the build job (snapshot, assembly, supplement rebuild, carry.cjs, make.py,
-# examine), the notes render and the subjects to attest. Then the Pages site
-# build from the local files, and the offline save and start in Chrome.
+name: SPIKE runtime-linux v0.2.0-rc.2 capture, checks and measurements
+# SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux
+# at a given commit and runs its capture as the capture workflow does
+# (assembly, supplement rebuild, two captures, scan, seal), then its browser
+# checks, a field-by-field comparison with the reviewed v0.2.0-rc.1 capture
+# report, measurements at 40, 20 and 10 Mbit/s, and the release files with
+# the offline check (keep as you go, saves, core alone, normal boot).
 # Results go to the job log only. Nothing is uploaded or published.
 on:
   workflow_dispatch:
+    inputs:
+      runtime_linux_sha:
+        description: runtime-linux commit
+        required: true
+      reps:
+        description: repetitions of the throttled restores
+        default: '2'
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: spike-gcc-runtime
@@ -21,109 +26,81 @@ concurrency:
 jobs:
   spike:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 170
     env:
-      COMMIT: d5117b31e43bcabb695680030cc803d30062312f
-      RUN: '50736230891'
-      ART: '17410452511'
-      SHA256: cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5
-      SIZE: '25346888'
-      VERSION: v0.2.0-rc.1
-      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ inputs.runtime_linux_sha }}
+      RL: ${{ github.workspace }}/rl
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          repository: snowch-labs/runtime-linux
-          ref: ${{ env.COMMIT }}
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '24'
-      - name: State files, plan lookups and notes, as the plan job runs them
+      - name: Machine
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)'; free -g | head -2; df -h / | tail -1
+          google-chrome --version; node --version
+      - name: Fetch runtime-linux at the commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$COMMIT"
-          python3 -B tools/checks/release_state.py
-          python3 -B - <<'EOF'
-          import json, os, sys
-          sys.path.insert(0, 'tools/release')
-          import pipeline, common
-          read = lambda p: pipeline.api(p)
-          m = pipeline.manifest()
-          assert m['expect']['snapshot'] == {'run': int(os.environ['RUN']), 'sha256': os.environ['SHA256'],
-                                             'size': int(os.environ['SIZE'])}, m
-          tag = common.tag(pipeline.SITE, m['version'])
-          print('tag', tag, 'releases', pipeline.releases(read, tag), 'tags', pipeline.tagged(read, tag))
-          print('located', pipeline.located(read, m['expect']['snapshot'], os.environ['COMMIT']))
-          sample = {n: [1, str(i % 10) * 64] for i, n in enumerate(('inventory.json', 'SHA256SUMS', 'x'))}
-          pipeline.render(m, sample, os.environ['COMMIT'], pipeline.notes_template(m))
-          print('notes render with the sample files')
-          EOF
-      - name: The plan job's artifact command
-        run: python3 -B tools/release/pipeline.py artifact "$RUN" "$ART" "$RUNNER_TEMP/snapshot"
-      - name: The build job's snapshot command
-        run: python3 -B tools/release/pipeline.py snapshot "$RUNNER_TEMP/snapshot"
-      - name: Assemble the base tree and base source
+          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RL"
+          git -C "$RL" fetch -q --depth 1 https://github.com/snowch-labs/runtime-linux "$SHA"
+          git -C "$RL" checkout -q FETCH_HEAD
+          git -C "$RL" log --oneline -1
+          for p in runtime tools/base tools/capture tools/supplement release/site.json .github/workflows/capture.yml; do
+            echo "$p $(git -C "$RL" rev-parse HEAD:$p)"
+          done
+      - name: Install the locked browser driver
+        run: npm ci --prefix "$RL/tools/capture" --ignore-scripts --no-audit --no-fund
+      - name: Assemble the base tree and rebuild the supplement
+        working-directory: ${{ env.RL }}
         run: |
           set -euo pipefail
           python3 -B tools/base/assemble.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/cache" > "$RUNNER_TEMP/base.json"
           rm -rf -- "$RUNNER_TEMP/cache"
-          test "$(ls "$RUNNER_TEMP/base/site")" = "$VERSION"
-      - name: Rebuild the supplement offline and compare it with its pins
-        run: bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
-      - name: Carry the reviewed snapshot into the tree
-        run: |
-          node tools/capture/carry.cjs "$RUNNER_TEMP/base/site/$VERSION" "$RUNNER_TEMP/snapshot" \
-            "$RUNNER_TEMP/sealed" "$SHA256"
-      - name: Make the release files, examine them, render the notes and name the subjects
+          ls "$RUNNER_TEMP/base/site"
+          bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
+      - name: Capture twice, scan and seal (warm-gcc)
+        working-directory: ${{ env.RL }}
         run: |
           set -euo pipefail
-          python3 -B tools/release/make.py "$RUNNER_TEMP/sealed/runtime-linux/$VERSION" "$RUNNER_TEMP/supplement" \
-            "$RUNNER_TEMP/base/release/complete-corresponding-source.tar.gz" "$VERSION" "$COMMIT" \
-            "$SHA256" "$SIZE" "$RUNNER_TEMP/out"
-          python3 -B - <<'EOF'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'tools/release')
-          import pipeline
-          out = Path(os.environ['RUNNER_TEMP'])/'out'
-          m = pipeline.manifest()
-          built = pipeline.examine(out, m, os.environ['COMMIT'])
-          for name, (size, sha) in sorted(built.items()):
-              print(f'{size:>12,} {sha} {name}')
-          print('--- notes ---')
-          print(pipeline.render(m, built, os.environ['COMMIT'], pipeline.notes_template(m)))
-          print('--- subjects ---')
-          print(pipeline.subjects(built), end='')
-          EOF
-          find "$RUNNER_TEMP/out/site" -type f | wc -l
-      - name: Build the Pages site from the local files, as if published
+          export CHROMIUM="$(command -v google-chrome)"
+          version=$(ls "$RUNNER_TEMP/base/site")
+          # Not a capture workflow run: no source links are filled in.
+          env -u GITHUB_RUN_ID CAPTURE_METHOD=warm-gcc CAPTURE_BASE_REPORT="$RUNNER_TEMP/base.json" \
+            node tools/capture/capture.cjs "$RUNNER_TEMP/base/site/$version" \
+            "$RUNNER_TEMP/supplement/tools" "$RUNNER_TEMP/runtime" > "$RUNNER_TEMP/capture.json"
+          cat "$RUNNER_TEMP/capture.json"
+      - name: Compare with the reviewed v0.2.0-rc.1 capture report
+        run: node spike/rc2/compare.cjs spike/rc2/rc1-capture.json "$RUNNER_TEMP/capture.json"
+      - name: runtime-linux browser checks
+        working-directory: ${{ env.RL }}
         run: |
           set -euo pipefail
-          python3 -B - <<'EOF'
-          import json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'tools/release')
-          import pipeline, hosting, common
-          t = Path(os.environ['RUNNER_TEMP'])
-          v = os.environ['VERSION']
-          hosted, suspended, withdrawn, reasons = hosting.read_state()
-          sha = common.sha256_file(t/'out'/'release'/'inventory.json')
-          live = hosting.live_status()
-          print('live status', json.dumps(live))
-          served, status = hosting.decide(hosted, suspended, withdrawn, {v: sha}, live, (), reasons)
-          p = dict(served=served, removed=[], status=status, removal_only=False, changed=status != live)
-          print('plan', json.dumps(p))
-          total = hosting.build(None, t/'site', p, local={v: t/'out'})
-          print('site bytes', total, 'limit', common.SITE_LIMIT)
-          print('status.json', (t/'site'/pipeline.SITE['folder']/'status.json').read_text())
-          EOF
-          find "$RUNNER_TEMP/site" -maxdepth 2 | sort | head -20
-          find "$RUNNER_TEMP/site" -type f | wc -l
-          du -sb "$RUNNER_TEMP/site"
-      - name: Save offline through the frame and start from the saved copy in Chrome
+          export CHROMIUM="$(command -v google-chrome)"
+          node tools/capture/verify.cjs "$RUNNER_TEMP/runtime"
+      - name: Measure
+        env:
+          REPS: ${{ inputs.reps }}
         run: |
           set -euo pipefail
-          (cd tools/capture && npm ci --no-audit --no-fund)
-          CHROMIUM="$(command -v google-chrome)" node offline/check.cjs "$RUNNER_TEMP/out/site" "$VERSION"
+          export CHROMIUM="$(command -v google-chrome)"
+          version=$(ls "$RUNNER_TEMP/base/site")
+          node spike/rc2/measure.cjs "$RL" "$RUNNER_TEMP/runtime" "$version" "$REPS" | tee "$RUNNER_TEMP/measure.log"
+          grep '^## ' "$RUNNER_TEMP/measure.log"
+      - name: Release files and the offline check
+        working-directory: ${{ env.RL }}
+        run: |
+          set -euo pipefail
+          version=$(ls "$RUNNER_TEMP/base/site")
+          sha=$(sha256sum "$RUNNER_TEMP/runtime/runtime-linux/$version/prepared.gz" | cut -d' ' -f1)
+          size=$(stat -c %s "$RUNNER_TEMP/runtime/runtime-linux/$version/prepared.gz")
+          python3 -B tools/release/make.py "$RUNNER_TEMP/runtime/runtime-linux/$version" "$RUNNER_TEMP/supplement" \
+            "$RUNNER_TEMP/base/release/complete-corresponding-source.tar.gz" "$version" "$SHA" \
+            "$sha" "$size" "$RUNNER_TEMP/out"
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print({n: len(s.get("files", [])) for n, s in m["sets"].items()}, len(m["files"]))' \
+            "$RUNNER_TEMP/out/site/runtime-linux/$version/offline-manifest.json"
+          CHROMIUM="$(command -v google-chrome)" node offline/check.cjs "$RUNNER_TEMP/out/site" "$version"
