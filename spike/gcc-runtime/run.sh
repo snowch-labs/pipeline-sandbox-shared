@@ -1,77 +1,70 @@
 #!/usr/bin/env bash
-# SANDBOX ONLY. Two checks for runtime-linux pull request #3, results to the
+# SANDBOX ONLY. Round 2 for runtime-linux pull request #3, results to the
 # job log only:
-# 1. Rebuild the supplement tools from supplement-source.tar alone, by the
-#    steps of the README it carries, and compare them with their pins.
-# 2. Relink the shipped static tcc and session with a link map, in the
-#    pinned image, to show which GCC and musl objects they contain.
+# 1. build.sh with its new link-map check (linkcheck.py).
+# 2. linkcheck.py refuses a link that uses a libgcc member or glibc.
+# 3. Where GCC 14.2.0-19's source is published, and its COPYING.RUNTIME.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 rl=$here/rl
 w=$RUNNER_TEMP/w
 mkdir -p "$w"
-echo "::group::build.sh (repository route)"
+echo "::group::build.sh"
 bash "$rl/tools/supplement/build.sh" "$w/build"
 echo "::endgroup::"
-python3 -I -B "$rl/tools/supplement/source.py" "$w/build" "$w/source"
-mkdir "$w/fromtar"
-cd "$w/fromtar"
-cp "$w/source/supplement-source.tar" .
-echo "== README route, from the tar only"
-# Step 1, as written.
-mkdir work && tar -xf supplement-source.tar -C work && cd work/supplement
-sha256sum --strict -c SHA256SUMS
-# Step 2: the image is the one build.sh just built from the same two lines.
-# Step 3, as written.
+echo "== linkcheck refuses other GCC code"
+mkdir "$w/neg"
+printf '%s\n' '#include <stdio.h>' 'int main(int c, char **v) { unsigned __int128 a = (unsigned __int128)c << 70; printf("%d\n", (int)(a / (unsigned __int128)(c + 7) % 9)); return 0; }' > "$w/neg/div.c"
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/w" -w /w runtime-linux-supplement bash -euc '
-    bash scripts/rebuild.sh "$PWD/inputs" "$PWD/out" "$PWD/scripts/session.c"
-    (cd out/src && LC_ALL=C SOURCE_DATE_EPOCH=0 make -C lib ../libtcc1.a)
-    grep -v "  licences/" scripts/outputs.sha256 | (cd out && sha256sum --strict -c -)' 2>&1 | tail -25
-echo "== README relink route: step 2 and 3 with the unchanged library"
-docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/w" -w /w runtime-linux-supplement bash -euc '
-    export PATH="$PWD/out/musl/bin:$PATH"
-    cd out/src
-    cp tcc /tmp/tcc.before
-    make libtcc.a
-    ./cc-static -o tcc tcc.o libtcc.a -lm -lpthread -ldl -s
-    cmp tcc /tmp/tcc.before && echo "relinked tcc is the same compiler"
-    make -C lib ../libtcc1.a && sha256sum libtcc1.a'
-echo "== GCC and musl objects in the static tools"
-docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/w" -w /w runtime-linux-supplement bash -euc '
-    export PATH="$PWD/out/musl/bin:$PATH"
-    dpkg-query -W -f="\${Package} \${Version}\n" gcc gcc-14 libgcc-14-dev cpp-14 libc6-dev binutils || true
-    gcc --version | head -1
-    echo "libgcc: $(gcc -print-libgcc-file-name)"
-    echo "--- musl-gcc wrapper and specs"
-    cat "$(command -v musl-gcc)"
-    cat out/musl/lib/musl-gcc.specs
-    m=/tmp/maps; mkdir $m
-    # session, the same command rebuild.sh uses, plus a map and a trace.
-    musl-gcc -static -Wall -Wextra -Werror -Os -s -Wl,--build-id=none scripts/session.c -o $m/session \
-      -Wl,-Map=$m/session.map -Wl,--trace > $m/session.trace
-    cmp $m/session out/session && echo "session: same bytes as the shipped helper"
-    musl-gcc -static -Wall -Wextra -Werror -Os -Wl,--build-id=none scripts/session.c -o $m/session.full
-    (cd out/src && ./cc-static -o $m/tcc tcc.o libtcc.a -lm -lpthread -ldl -s -Wl,-Map=$m/tcc.map -Wl,--trace > $m/tcc.trace)
-    cmp $m/tcc out/src/tcc && echo "tcc: same bytes as the shipped compiler"
-    (cd out/src && ./cc-static -o $m/tcc.full tcc.o libtcc.a -lm -lpthread -ldl)
-    for t in session tcc; do
-      echo "=== $t: link inputs (ld --trace)"
-      cat $m/$t.trace
-      echo "=== $t: archive members pulled in, from GCC"
-      awk "/^Archive member included/{f=1;next} /^(Discarded input sections|Memory Configuration)/{f=0} f" $m/$t.map \
-        | grep -A1 -E "libgcc(_eh)?\.a\(" || echo "(none from libgcc.a or libgcc_eh.a)"
-      echo "=== $t: output sections from GCC files (size, file)"
-      awk "/^Linker script and memory map/{f=1} f" $m/$t.map | grep -B1 -E "/usr/lib/gcc/" | head -120
-      echo "=== $t: GCC startup symbols in the unstripped link"
-      nm $m/$t.full | grep -E " (deregister_tm_clones|register_tm_clones|__do_global_dtors_aux|frame_dummy|__TMC_END__|__FRAME_END__|__do_global_ctors_aux|completed\.[0-9]+|__dso_handle)$" || true
-      echo "=== $t: symbols from libgcc (names starting with __ and a libgcc pattern)"
-      nm $m/$t.full | grep -E " T __(u?div|u?mod|mul|neg|ashl|ashr|lshr|popcount|clz|ctz|ffs|parity|bswap|fix|float|extend|trunc|add|sub|cmp|unord|eq|ne|ge|gt|le|lt|powi|mulx|divx|cpu_)" | head -40 || true
-    done
-    echo "--- GCC runtime library exception text in the image"
-    for f in /usr/share/doc/libgcc-14-dev/copyright /usr/share/doc/gcc-14-base/copyright; do
-      [ -f $f ] && { echo "## $f"; grep -n -i -E "runtime library exception|crtstuff|libgcc" $f | head -20; }
-    done
-    ls /usr/share/doc | grep -E "gcc|libgcc" | head'
+  -v "$w:$w" -v "$rl:$rl:ro" -w "$w/neg" runtime-linux-supplement bash -uc '
+    export PATH="'"$w"'/build/tools/musl/bin:$PATH"
+    g=$(dirname "$(gcc -print-libgcc-file-name)")
+    musl-gcc -static -O2 div.c -o div -Wl,-Map=div.map
+    grep -E "libgcc(_eh)?\.a\(" div.map | head -3
+    if python3 -I -B '"$rl"'/tools/supplement/linkcheck.py "$g" div.map; then echo "FAIL: accepted a libgcc member"; exit 1; else echo "ok: refused the libgcc member"; fi
+    gcc -static -O2 div.c -o glibc -Wl,-Map=glibc.map
+    if python3 -I -B '"$rl"'/tools/supplement/linkcheck.py "$g" glibc.map; then echo "FAIL: accepted glibc"; exit 1; else echo "ok: refused glibc"; fi
+    musl-gcc -static -O2 -ffast-math div.c -o fm -Wl,-Map=fm.map
+    grep LOAD fm.map | grep /usr/ || true
+    python3 -I -B '"$rl"'/tools/supplement/linkcheck.py "$g" fm.map && echo "fast-math accepted" || echo "fast-math refused"'
+echo "== GCC 14.2.0-19 source"
+mkdir "$w/gcc" && cd "$w/gcc"
+pool=https://deb.debian.org/debian/pool/main/g/gcc-14
+curl -sSfL --retry 4 -o gcc-14_14.2.0-19.dsc "$pool/gcc-14_14.2.0-19.dsc"
+echo "dsc: $(stat -c %s gcc-14_14.2.0-19.dsc) bytes, sha256 $(sha256sum gcc-14_14.2.0-19.dsc | cut -d' ' -f1)"
+cat gcc-14_14.2.0-19.dsc
+echo "--- snapshot.debian.org"
+curl -sSfL --retry 4 "https://snapshot.debian.org/mr/package/gcc-14/14.2.0-19/srcfiles?fileinfo=1" | head -c 4000 || echo "(snapshot API failed)"
+echo
+curl -sS -o /dev/null -w "snapshot dsc %{http_code}\n" -L "https://snapshot.debian.org/package/gcc-14/14.2.0-19/" || true
+awk '/^Checksums-Sha256:/{f=1;next} /^[A-Z]/{f=0} f' gcc-14_14.2.0-19.dsc | while read -r sum size name; do
+  case "$name" in *orig*)
+    curl -sSfL --retry 4 -o "$name" "$pool/$name"
+    echo "$sum  $name" | sha256sum --strict -c -
+    echo "$name: $size bytes"
+    tar -tf "$name" | head -40
+    ;;
+  esac
+done
+orig=$(ls gcc-14_14.2.0.orig.tar.* | head -1)
+inner=$(tar -tf "$orig" | grep -E '/gcc-14\.2\.0[^/]*\.tar\.[a-z]+$' | head -1 || true)
+echo "inner: $inner"
+mkdir x
+if [ -n "$inner" ]; then
+  tar -xf "$orig" -C x "$inner"
+  sha256sum "x/$inner"; stat -c %s "x/$inner"
+  tar -xf "x/$inner" -C x --wildcards '*/COPYING.RUNTIME' '*/libgcc/crtstuff.c' '*/COPYING3'
+else
+  tar -xf "$orig" -C x --wildcards '*/COPYING.RUNTIME' '*/libgcc/crtstuff.c' '*/COPYING3'
+fi
+find x -name COPYING.RUNTIME -o -name crtstuff.c -o -name COPYING3 | while read -r f; do echo "$(sha256sum "$f")  $(stat -c %s "$f")"; done
+echo "--- COPYING.RUNTIME base64"
+base64 -w0 "$(find x -name COPYING.RUNTIME | head -1)"; echo
+echo "--- crtstuff.c head"
+head -30 "$(find x -name crtstuff.c | head -1)"
+echo "--- upstream"
+for u in https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz.sig https://www.gnu.org/licenses/gcc-exception-3.1.html; do
+  curl -sSL -r 0-0 -o /dev/null -w "$u %{http_code} %header{content-range}\n" "$u" || true
+done
+curl -sSfL --retry 4 -o up.tar.xz https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz && sha256sum up.tar.xz && stat -c %s up.tar.xz
+tar -xf up.tar.xz --wildcards 'gcc-14.2.0/COPYING.RUNTIME' -O | sha256sum
