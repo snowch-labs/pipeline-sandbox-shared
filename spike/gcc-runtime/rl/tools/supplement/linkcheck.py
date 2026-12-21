@@ -21,9 +21,10 @@ START = ('crtbeginS.o', 'crtendS.o')
 SEARCHED = ('libgcc.a', 'libgcc_eh.a')
 MEMBERS = 'Archive member included to satisfy reference by file (symbol)'
 MAP = 'Linker script and memory map'
-# Headers that may follow the archive member section in a GNU ld map.
-AFTER = ('Discarded input sections', 'Memory Configuration', 'Allocating common symbols',
-         'As-needed library included', 'Linker script and memory map')
+# Headers that may follow the archive member section in a GNU ld map. Any
+# other line at the start of a row there fails, so a new layout is noticed.
+AFTER = ('Merging program properties', 'Discarded input sections', 'Memory Configuration',
+         'Allocating common symbols', 'As-needed library included', 'Linker script and memory map')
 MEMBER = re.compile(r'(\S+?)\(([^()\s]+)\)(?:\s|$)')
 
 

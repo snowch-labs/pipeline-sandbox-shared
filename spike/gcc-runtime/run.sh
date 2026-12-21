@@ -20,6 +20,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
     export PATH="'"$w"'/build/tools/musl/bin:$PATH"
     g=$(dirname "$(gcc -print-libgcc-file-name)")
     musl-gcc -static -O2 div.c -o div -Wl,-Map=div.map
+    echo "--- headers of a map"; grep -nE "^[A-Z]" div.map
     grep -E "libgcc(_eh)?\.a\(" div.map | head -3
     if python3 -I -B '"$rl"'/tools/supplement/linkcheck.py "$g" div.map; then echo "FAIL: accepted a libgcc member"; exit 1; else echo "ok: refused the libgcc member"; fi
     gcc -static -O2 div.c -o glibc -Wl,-Map=glibc.map
