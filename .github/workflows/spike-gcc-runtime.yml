@@ -1,20 +1,21 @@
-name: SPIKE runtime-linux v0.2.0-rc.2 capture, checks and measurements
-# SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux
-# at a given commit and runs its capture as the capture workflow does
-# (assembly, supplement rebuild, two captures, scan, seal), then its browser
-# checks, a field-by-field comparison with the reviewed v0.2.0-rc.1 capture
-# report, measurements at 40, 20 and 10 Mbit/s, and the release files with
-# the offline check (keep as you go, saves, core alone, normal boot).
-# Results go to the job log only. Nothing is uploaded or published.
+name: SPIKE runtime-linux v0.2.0-rc.2 release dry run
+# SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux's
+# release pull request at a given commit and runs, with its real manifest
+# and runtime-linux's live API (read only), the release workflow's steps up
+# to the attest step: the plan's checks, the artifact download and check,
+# the build job (snapshot, assembly, supplement rebuild, carry.cjs, make.py,
+# record), and the stage checks with the notes and subjects. Then the Pages
+# job's plan, site build (v0.2.0-rc.1 from its release, with its source
+# checked anonymously and its attestation verified) and served-bytes check
+# on a local server, and offline/check.cjs on the built files.
+# Results go to the job log only. Nothing is uploaded, attested or published.
+# See spike/rc2-release/dryrun.py for what cannot run outside runtime-linux.
 on:
   workflow_dispatch:
     inputs:
       runtime_linux_sha:
-        description: runtime-linux commit
+        description: runtime-linux commit (the release pull request head)
         required: true
-      reps:
-        description: repetitions of the throttled restores
-        default: '2'
 
 permissions:
   contents: read
@@ -28,79 +29,86 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     env:
-      SHA: ${{ inputs.runtime_linux_sha }}
-      RL: ${{ github.workspace }}/rl
+      COMMIT: ${{ inputs.runtime_linux_sha }}
+      RUN: '50853992674'
+      ART: '17460557278'
+      SHA256: 3a0ae5d1ba0798b78e66736f746b9e915561ac652d80551560f41c4a3aaaac4e
+      SIZE: '25778056'
+      VERSION: v0.2.0-rc.2
+      GH_TOKEN: ${{ github.token }}
+      DRY: ${{ github.workspace }}/sandbox/spike/rc2-release/dryrun.py
+    defaults:
+      run:
+        working-directory: rl
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          path: sandbox
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: snowch-labs/runtime-linux
+          ref: ${{ inputs.runtime_linux_sha }}
+          path: rl
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '24'
-      - name: Machine
+      - name: Free disk space
         run: |
-          lscpu | grep -E 'Model name|^CPU\(s\)'; free -g | head -2; df -h / | tail -1
-          google-chrome --version; node --version
-      - name: Fetch runtime-linux at the commit
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          df -h /
+      - name: State files and the plan job's checks
         run: |
           set -euo pipefail
-          [[ $SHA =~ ^[0-9a-f]{40}$ ]]
-          git init -q "$RL"
-          git -C "$RL" fetch -q --depth 1 https://github.com/snowch-labs/runtime-linux "$SHA"
-          git -C "$RL" checkout -q FETCH_HEAD
-          git -C "$RL" log --oneline -1
-          for p in runtime tools/base tools/capture tools/supplement release/site.json .github/workflows/capture.yml; do
-            echo "$p $(git -C "$RL" rev-parse HEAD:$p)"
-          done
-      - name: Install the locked browser driver
-        run: npm ci --prefix "$RL/tools/capture" --ignore-scripts --no-audit --no-fund
-      - name: Assemble the base tree and rebuild the supplement
-        working-directory: ${{ env.RL }}
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          python3 -B tools/checks/release_state.py
+          python3 -B -m unittest discover -s tools/checks -q
+          python3 -B -m unittest discover -s tools/release -q
+          python3 -B "$DRY" plan
+      - name: The plan job's artifact command
+        run: python3 -B tools/release/pipeline.py artifact "$RUN" "$ART" "$RUNNER_TEMP/snapshot"
+      - name: The build job's snapshot command
+        run: python3 -B tools/release/pipeline.py snapshot "$RUNNER_TEMP/snapshot"
+      - name: Assemble the base tree and base source
         run: |
           set -euo pipefail
           python3 -B tools/base/assemble.py "$RUNNER_TEMP/base" "$RUNNER_TEMP/cache" > "$RUNNER_TEMP/base.json"
           rm -rf -- "$RUNNER_TEMP/cache"
-          ls "$RUNNER_TEMP/base/site"
-          bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
-      - name: Capture twice, scan and seal (warm-gcc)
-        working-directory: ${{ env.RL }}
+          test "$(ls "$RUNNER_TEMP/base/site")" = "$VERSION"
+      - name: Rebuild the supplement offline and compare it with its pins
+        run: bash tools/supplement/build.sh "$RUNNER_TEMP/supplement"
+      - name: Carry the reviewed snapshot into the tree
+        run: |
+          node tools/capture/carry.cjs "$RUNNER_TEMP/base/site/$VERSION" "$RUNNER_TEMP/snapshot" \
+            "$RUNNER_TEMP/sealed" "$SHA256"
+      - name: Make the release files
+        run: |
+          python3 -B tools/release/make.py "$RUNNER_TEMP/sealed/runtime-linux/$VERSION" "$RUNNER_TEMP/supplement" \
+            "$RUNNER_TEMP/base/release/complete-corresponding-source.tar.gz" "$VERSION" "$COMMIT" \
+            "$SHA256" "$SIZE" "$RUNNER_TEMP/out"
+          rm -rf -- "$RUNNER_TEMP/base" "$RUNNER_TEMP/sealed"
+          df -h /
+      - name: The build job's record command
+        run: |
+          GITHUB_SHA="$COMMIT" GITHUB_OUTPUT="$RUNNER_TEMP/record.out" \
+            python3 -B tools/release/pipeline.py record "$RUNNER_TEMP/out" > /dev/null
+          cat "$RUNNER_TEMP/record.out"
+      - name: The stage step's checks, the notes as published and the subjects to attest
+        run: python3 -B "$DRY" stage "$RUNNER_TEMP/out" "$RUNNER_TEMP/record.out"
+      - name: Offline manifest figures
+        run: python3 -B "$DRY" figures "$RUNNER_TEMP/out"
+      - name: The Pages job, with v0.2.0-rc.2 from these files
         run: |
           set -euo pipefail
-          export CHROMIUM="$(command -v google-chrome)"
-          version=$(ls "$RUNNER_TEMP/base/site")
-          # Not a capture workflow run: no source links are filled in.
-          env -u GITHUB_RUN_ID CAPTURE_METHOD=warm-gcc CAPTURE_BASE_REPORT="$RUNNER_TEMP/base.json" \
-            node tools/capture/capture.cjs "$RUNNER_TEMP/base/site/$version" \
-            "$RUNNER_TEMP/supplement/tools" "$RUNNER_TEMP/runtime" > "$RUNNER_TEMP/capture.json"
-          cat "$RUNNER_TEMP/capture.json"
-      - name: Compare with the reviewed v0.2.0-rc.1 capture report
-        run: node spike/rc2/compare.cjs spike/rc2/rc1-capture.json "$RUNNER_TEMP/capture.json"
-      - name: runtime-linux browser checks
-        working-directory: ${{ env.RL }}
+          python3 -B "$DRY" hosting "$RUNNER_TEMP/out" "$RUNNER_TEMP/site"
+          find "$RUNNER_TEMP/site" -maxdepth 2 | sort
+          du -sb "$RUNNER_TEMP/site"
+          rm -rf -- "$RUNNER_TEMP/site"
+      - name: Offline check in Chrome on the built files
         run: |
           set -euo pipefail
-          export CHROMIUM="$(command -v google-chrome)"
-          node tools/capture/verify.cjs "$RUNNER_TEMP/runtime"
-      - name: Measure
-        env:
-          REPS: ${{ inputs.reps }}
-        run: |
-          set -euo pipefail
-          export CHROMIUM="$(command -v google-chrome)"
-          version=$(ls "$RUNNER_TEMP/base/site")
-          node spike/rc2/measure.cjs "$RL" "$RUNNER_TEMP/runtime" "$version" "$REPS" | tee "$RUNNER_TEMP/measure.log"
-          grep '^## ' "$RUNNER_TEMP/measure.log"
-      - name: Release files and the offline check
-        working-directory: ${{ env.RL }}
-        run: |
-          set -euo pipefail
-          version=$(ls "$RUNNER_TEMP/base/site")
-          sha=$(sha256sum "$RUNNER_TEMP/runtime/runtime-linux/$version/prepared.gz" | cut -d' ' -f1)
-          size=$(stat -c %s "$RUNNER_TEMP/runtime/runtime-linux/$version/prepared.gz")
-          python3 -B tools/release/make.py "$RUNNER_TEMP/runtime/runtime-linux/$version" "$RUNNER_TEMP/supplement" \
-            "$RUNNER_TEMP/base/release/complete-corresponding-source.tar.gz" "$version" "$SHA" \
-            "$sha" "$size" "$RUNNER_TEMP/out"
-          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print({n: len(s.get("files", [])) for n, s in m["sets"].items()}, len(m["files"]))' \
-            "$RUNNER_TEMP/out/site/runtime-linux/$version/offline-manifest.json"
-          CHROMIUM="$(command -v google-chrome)" node offline/check.cjs "$RUNNER_TEMP/out/site" "$version"
+          (cd tools/capture && npm ci --no-audit --no-fund)
+          CHROMIUM="$(command -v google-chrome)" node offline/check.cjs "$RUNNER_TEMP/out/site" "$VERSION"
