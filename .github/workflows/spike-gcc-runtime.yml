@@ -1,10 +1,12 @@
-name: SPIKE release build dry run on the reviewed capture
+name: SPIKE release build and offline save dry run on the reviewed capture
 # SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux's
-# pull request #5 branch at a pinned commit, downloads that repository's
+# pull request #6 branch at a pinned commit, downloads that repository's
 # reviewed capture artifact (public), and runs the release build job's steps
 # on it: the pipeline's snapshot checks, the base assembly, the supplement
-# rebuild, carry.cjs and make.py, then the pipeline's examine. Results go to
-# the job log only. Nothing is uploaded or published.
+# rebuild, carry.cjs and make.py, then the pipeline's examine. Then it saves
+# the built version through its frame in headless Chrome, refuses every
+# request, and starts the runtime from the saved copy (offline/check.cjs).
+# Results go to the job log only. Nothing is uploaded or published.
 on:
   workflow_dispatch:
 
@@ -21,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      COMMIT: d5ea23f0bc86a2dd2de1b26492236ce6ab315fc4
+      COMMIT: 39a0ddcdc49bf87b6d1df266e32985da24c47b50
       RUN: '50736230891'
       ART: '17410452511'
       SHA256: cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5
@@ -95,3 +97,8 @@ jobs:
           EOF
           ls -la "$RUNNER_TEMP/out/release" "$RUNNER_TEMP/out/sources"
           find "$RUNNER_TEMP/out/site" -type f | wc -l
+      - name: Save offline through the frame and start from the saved copy in Chrome
+        run: |
+          set -euo pipefail
+          (cd tools/capture && npm ci --no-audit --no-fund)
+          CHROMIUM="$(command -v google-chrome)" node offline/check.cjs "$RUNNER_TEMP/out/site" "$VERSION"
