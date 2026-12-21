@@ -1,11 +1,11 @@
-name: SPIKE release build and offline save dry run on the reviewed capture
+name: SPIKE release dry run of runtime-linux's release pull request head
 # SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux's
-# pull request #6 branch at a pinned commit, downloads that repository's
-# reviewed capture artifact (public), and runs the release build job's steps
-# on it: the pipeline's snapshot checks, the base assembly, the supplement
-# rebuild, carry.cjs and make.py, then the pipeline's examine. Then it saves
-# the built version through its frame in headless Chrome, refuses every
-# request, and starts the runtime from the saved copy (offline/check.cjs).
+# release branch at a pinned commit and runs, with its real manifest, the
+# release workflow's read-only steps: the state check, the plan's lookups
+# against the live API, the artifact command (download and report checks),
+# the build job (snapshot, assembly, supplement rebuild, carry.cjs, make.py,
+# examine), the notes render and the subjects to attest. Then the Pages site
+# build from the local files, and the offline save and start in Chrome.
 # Results go to the job log only. Nothing is uploaded or published.
 on:
   workflow_dispatch:
@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      COMMIT: 516611158c67cad6349f667ddebf3f55aed0aed0
+      COMMIT: d5117b31e43bcabb695680030cc803d30062312f
       RUN: '50736230891'
       ART: '17410452511'
       SHA256: cdb26e5cfd5dd493db1356cf677db20abff4ddc31ff0ce392a872db0f5eeada5
@@ -40,31 +40,30 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '24'
-      - name: Download the reviewed artifact and run the pipeline's checks on it
+      - name: State files, plan lookups and notes, as the plan job runs them
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$COMMIT"
-          gh api "repos/snowch-labs/runtime-linux/actions/artifacts/$ART/zip" > "$RUNNER_TEMP/snapshot.zip"
-          gh api "repos/snowch-labs/runtime-linux/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
+          python3 -B tools/checks/release_state.py
           python3 -B - <<'EOF'
           import json, os, sys
-          from pathlib import Path
           sys.path.insert(0, 'tools/release')
-          import pipeline
-          t = Path(os.environ['RUNNER_TEMP'])
-          snap = {'run': int(os.environ['RUN']), 'sha256': os.environ['SHA256'], 'size': int(os.environ['SIZE'])}
-          dest = pipeline.unpack(t/'snapshot.zip', t/'snapshot')
-          run = json.loads((t/'run.json').read_text())
-          print('descriptor', json.dumps(pipeline.snapshot(dest, snap, run, root=pipeline.ROOT)))
-          report = json.loads((dest/'capture.json').read_text())
-          d = report['digest']
-          print('run', json.dumps(d['run']))
-          print('scan clean', report['scan']['clean'])
-          print('source', json.dumps(d['source']))
-          print('sources', json.dumps(d['sources'], indent=1))
-          for name in ('README.md', 'tools/release/make.py', 'release/site.json', 'tools/capture/README.md'):
-              print('affects', name, pipeline.affects(name))
+          import pipeline, common
+          read = lambda p: pipeline.api(p)
+          m = pipeline.manifest()
+          assert m['expect']['snapshot'] == {'run': int(os.environ['RUN']), 'sha256': os.environ['SHA256'],
+                                             'size': int(os.environ['SIZE'])}, m
+          tag = common.tag(pipeline.SITE, m['version'])
+          print('tag', tag, 'releases', pipeline.releases(read, tag), 'tags', pipeline.tagged(read, tag))
+          print('located', pipeline.located(read, m['expect']['snapshot'], os.environ['COMMIT']))
+          sample = {n: [1, str(i % 10) * 64] for i, n in enumerate(('inventory.json', 'SHA256SUMS', 'x'))}
+          pipeline.render(m, sample, os.environ['COMMIT'], pipeline.notes_template(m))
+          print('notes render with the sample files')
           EOF
+      - name: The plan job's artifact command
+        run: python3 -B tools/release/pipeline.py artifact "$RUN" "$ART" "$RUNNER_TEMP/snapshot"
+      - name: The build job's snapshot command
+        run: python3 -B tools/release/pipeline.py snapshot "$RUNNER_TEMP/snapshot"
       - name: Assemble the base tree and base source
         run: |
           set -euo pipefail
@@ -77,7 +76,7 @@ jobs:
         run: |
           node tools/capture/carry.cjs "$RUNNER_TEMP/base/site/$VERSION" "$RUNNER_TEMP/snapshot" \
             "$RUNNER_TEMP/sealed" "$SHA256"
-      - name: Make the release files and examine them
+      - name: Make the release files, examine them, render the notes and name the subjects
         run: |
           set -euo pipefail
           python3 -B tools/release/make.py "$RUNNER_TEMP/sealed/runtime-linux/$VERSION" "$RUNNER_TEMP/supplement" \
@@ -89,14 +88,40 @@ jobs:
           sys.path.insert(0, 'tools/release')
           import pipeline
           out = Path(os.environ['RUNNER_TEMP'])/'out'
-          m = {'version': os.environ['VERSION'], 'expect': {'snapshot': {'run': int(os.environ['RUN']),
-               'sha256': os.environ['SHA256'], 'size': int(os.environ['SIZE'])}}}
+          m = pipeline.manifest()
           built = pipeline.examine(out, m, os.environ['COMMIT'])
           for name, (size, sha) in sorted(built.items()):
               print(f'{size:>12,} {sha} {name}')
+          print('--- notes ---')
+          print(pipeline.render(m, built, os.environ['COMMIT'], pipeline.notes_template(m)))
+          print('--- subjects ---')
+          print(pipeline.subjects(built), end='')
           EOF
-          ls -la "$RUNNER_TEMP/out/release" "$RUNNER_TEMP/out/sources"
           find "$RUNNER_TEMP/out/site" -type f | wc -l
+      - name: Build the Pages site from the local files, as if published
+        run: |
+          set -euo pipefail
+          python3 -B - <<'EOF'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/release')
+          import pipeline, hosting, common
+          t = Path(os.environ['RUNNER_TEMP'])
+          v = os.environ['VERSION']
+          hosted, suspended, withdrawn, reasons = hosting.read_state()
+          sha = common.sha256_file(t/'out'/'release'/'inventory.json')
+          live = hosting.live_status()
+          print('live status', json.dumps(live))
+          served, status = hosting.decide(hosted, suspended, withdrawn, {v: sha}, live, (), reasons)
+          p = dict(served=served, removed=[], status=status, removal_only=False, changed=status != live)
+          print('plan', json.dumps(p))
+          total = hosting.build(None, t/'site', p, local={v: t/'out'})
+          print('site bytes', total, 'limit', common.SITE_LIMIT)
+          print('status.json', (t/'site'/pipeline.SITE['folder']/'status.json').read_text())
+          EOF
+          find "$RUNNER_TEMP/site" -maxdepth 2 | sort | head -20
+          find "$RUNNER_TEMP/site" -type f | wc -l
+          du -sb "$RUNNER_TEMP/site"
       - name: Save offline through the frame and start from the saved copy in Chrome
         run: |
           set -euo pipefail
