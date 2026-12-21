@@ -88,7 +88,7 @@ def figures(out):
     say('kept first: manifest +', len(first), 'files,',
         f"{(sum(rows[p]['size'] for p in first) + (folder/'offline-manifest.json').stat().st_size) / 1e6:.2f} MB")
     sets = man.get('sets') or {}
-    common.require(list(sets)[:1] == ['core'], 'No core set')
+    common.require('core' in sets and 'files' not in sets['core'], 'No core set')
     added = {p for s in sets.values() for p in s.get('files', [])}
     for name, s in sets.items():
         paths = s['files'] if name != 'core' else [p for p in rows if p not in added]
