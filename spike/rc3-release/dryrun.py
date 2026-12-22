@@ -155,6 +155,10 @@ def site(out, dest):
     served, status = hosting.decide(hosted, suspended, withdrawn, versions, live, (), reasons)
     before = {x for x, s in ((live or {}).get('versions') or {}).items() if s.get('state') == 'hosted'}
     retiring = sorted(x for x in before if status['versions'].get(x, {}).get('state') == 'retired')
+    # The swap is merged here and not deployed: a takedown must serve only what the site serves now.
+    for down in (['v0.2.0-rc.2'], ['v0.2.0-rc.1']):
+        t = hosting.plan(read, down, live)
+        say('takedown of', down, 'now serves', t['served'], 'removes', t['removed'], 'removal only', t['removal_only'])
     listed = pipeline.release_state.consumers((ROOT/'release'/'consumers.json').read_bytes())
     say('retiring', retiring)
     try:
