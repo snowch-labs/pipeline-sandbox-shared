@@ -1,15 +1,15 @@
-name: SPIKE runtime-linux v0.2.0-rc.2 release dry run
+name: SPIKE runtime-linux v0.2.0-rc.3 release dry run
 # SANDBOX ONLY. An experiment, not code under test. Checks out runtime-linux's
-# release pull request at a given commit and runs, with its real manifest
+# release commit from spike/rc3-release/release.bundle and runs, with its real manifest
 # and runtime-linux's live API (read only), the release workflow's steps up
 # to the attest step: the plan's checks, the artifact download and check,
 # the build job (snapshot, assembly, supplement rebuild, carry.cjs, make.py,
 # record), and the stage checks with the notes and subjects. Then the Pages
-# job's plan, site build (v0.2.0-rc.1 from its release, with its source
+# job's plan, site build (v0.2.0-rc.2 from its release, with its source
 # checked anonymously and its attestation verified) and served-bytes check
 # on a local server, and offline/check.cjs on the built files.
 # Results go to the job log only. Nothing is uploaded, attested or published.
-# See spike/rc2-release/dryrun.py for what cannot run outside runtime-linux.
+# See spike/rc3-release/dryrun.py for what cannot run outside runtime-linux.
 on:
   workflow_dispatch:
     inputs:
@@ -30,13 +30,13 @@ jobs:
     timeout-minutes: 170
     env:
       COMMIT: ${{ inputs.runtime_linux_sha }}
-      RUN: '50853992674'
-      ART: '17460557278'
-      SHA256: 3a0ae5d1ba0798b78e66736f746b9e915561ac652d80551560f41c4a3aaaac4e
-      SIZE: '25778056'
-      VERSION: v0.2.0-rc.2
+      RUN: '51187421575'
+      ART: '17603081429'
+      SHA256: 2d17bc570f70d60aa3da55c9d870633176b5c5924a3c501b42ca0555ca5391c8
+      SIZE: '26041389'
+      VERSION: v0.2.0-rc.3
       GH_TOKEN: ${{ github.token }}
-      DRY: ${{ github.workspace }}/sandbox/spike/rc2-release/dryrun.py
+      DRY: ${{ github.workspace }}/sandbox/spike/rc3-release/dryrun.py
     defaults:
       run:
         working-directory: rl
@@ -49,9 +49,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: snowch-labs/runtime-linux
-          ref: ${{ inputs.runtime_linux_sha }}
+          ref: main
           path: rl
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
@@ -63,7 +63,9 @@ jobs:
       - name: State files and the plan job's checks
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$COMMIT"
+          git fetch -q ../sandbox/spike/rc3-release/release.bundle release/v0.2.0-rc.3
+          test "$(git rev-parse FETCH_HEAD)" = "$COMMIT"
+          git checkout -q --detach "$COMMIT"
           python3 -B tools/checks/release_state.py
           python3 -B -m unittest discover -s tools/checks -q
           python3 -B -m unittest discover -s tools/release -q
@@ -100,7 +102,7 @@ jobs:
         run: python3 -B "$DRY" stage "$RUNNER_TEMP/out" "$RUNNER_TEMP/record.out"
       - name: Offline manifest figures
         run: python3 -B "$DRY" figures "$RUNNER_TEMP/out"
-      - name: The Pages job, with v0.2.0-rc.2 from these files
+      - name: The Pages job, with v0.2.0-rc.3 from these files
         run: |
           set -euo pipefail
           python3 -B "$DRY" hosting "$RUNNER_TEMP/out" "$RUNNER_TEMP/site"
@@ -112,3 +114,5 @@ jobs:
           set -euo pipefail
           (cd tools/capture && npm ci --no-audit --no-fund)
           CHROMIUM="$(command -v google-chrome)" node offline/check.cjs "$RUNNER_TEMP/out/site" "$VERSION"
+      - name: Late, wrong and missing files in Chrome on the built files
+        run: CHROMIUM="$(command -v google-chrome)" node offline/late.cjs "$RUNNER_TEMP/out/site" "$VERSION"
